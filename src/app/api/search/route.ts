@@ -138,14 +138,18 @@ export async function GET(request: Request) {
         title: meetings.title,
         meetingDate: meetings.meetingDate,
         clientCompany: clients.company,
+        leadCompany: leads.company,
       })
       .from(meetings)
       .leftJoin(clients, eq(meetings.clientId, clients.id))
+      .leftJoin(leads, eq(meetings.leadId, leads.id))
       .where(
         or(
           ilike(meetings.title, pattern),
+          ilike(meetings.content, pattern),
           ilike(meetings.decisions, pattern),
-          ilike(clients.company, pattern)
+          ilike(clients.company, pattern),
+          ilike(leads.company, pattern)
         )
       )
       .orderBy(desc(meetings.meetingDate))

@@ -514,12 +514,20 @@ export default function ClienteDetalhePage() {
               <h2 className="text-base font-semibold text-slate-900">
                 Reuniões e Decisões ({meetings.length})
               </h2>
-              <Link
-                href="/reunioes"
-                className="text-xs font-semibold text-indigo-600 hover:underline"
-              >
-                Ver todas
-              </Link>
+              <div className="flex items-center gap-3">
+                <Link
+                  href={`/reunioes?newForClient=${client.id}`}
+                  className="text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  + Nova ata
+                </Link>
+                <Link
+                  href="/reunioes"
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 hover:underline"
+                >
+                  Ver todas
+                </Link>
+              </div>
             </div>
             {meetings.length === 0 ? (
               <p className="text-sm text-slate-500">
@@ -528,13 +536,14 @@ export default function ClienteDetalhePage() {
             ) : (
               <div className="space-y-3">
                 {meetings.map((m) => (
-                  <div
+                  <Link
                     key={m.id}
-                    className="rounded-xl border border-slate-200 p-3.5 text-xs"
+                    href={`/reunioes/${m.id}`}
+                    className="block rounded-xl border border-slate-200 p-3.5 text-xs transition hover:border-indigo-300 hover:bg-indigo-50/30"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="font-semibold text-slate-900">{m.title}</p>
-                      <span className="text-slate-400">
+                      <span className="shrink-0 text-slate-400">
                         {formatDate(m.meetingDate)}
                       </span>
                     </div>
@@ -548,7 +557,7 @@ export default function ClienteDetalhePage() {
                         <strong>Próximas ações:</strong> {m.nextActions}
                       </p>
                     ) : null}
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}

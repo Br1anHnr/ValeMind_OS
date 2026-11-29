@@ -673,10 +673,10 @@ export default function ProjetoDetalhePage() {
                 </h2>
               </div>
               <Link
-                href="/reunioes"
+                href={`/reunioes?newForProject=${project.id}&newForClient=${project.clientId}`}
                 className="text-xs font-semibold text-indigo-600 hover:underline"
               >
-                Registrar reunião
+                + Nova ata
               </Link>
             </div>
             {projectMeetings.length === 0 ? (
@@ -686,13 +686,14 @@ export default function ProjetoDetalhePage() {
             ) : (
               <div className="space-y-3">
                 {projectMeetings.map((m) => (
-                  <div
+                  <Link
                     key={m.id}
-                    className="rounded-xl border border-slate-200 p-3.5 text-xs"
+                    href={`/reunioes/${m.id}`}
+                    className="block rounded-xl border border-slate-200 p-3.5 text-xs transition hover:border-indigo-300 hover:bg-indigo-50/30"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="font-semibold text-slate-900">{m.title}</p>
-                      <span className="text-slate-400">
+                      <span className="shrink-0 text-slate-400">
                         {formatDate(m.meetingDate)}
                       </span>
                     </div>
@@ -706,7 +707,7 @@ export default function ProjetoDetalhePage() {
                         <strong>Próximas ações:</strong> {m.nextActions}
                       </p>
                     ) : null}
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}

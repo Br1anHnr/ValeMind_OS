@@ -338,10 +338,31 @@ export const PAYMENT_METHODS = [
   "Outro",
 ];
 
-export const MEETING_TYPES: { value: MeetingType; label: string }[] = [
-  { value: "cliente", label: "Com cliente" },
-  { value: "interna", label: "Interna ValeMind" },
+export const MEETING_TYPES: {
+  value: MeetingType;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "cliente",
+    label: "Com cliente",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  {
+    value: "comercial",
+    label: "Comercial / Lead",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  {
+    value: "interna",
+    label: "Interna ValeMind",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
 ];
+
+export const MEETING_TYPE_MAP = Object.fromEntries(
+  MEETING_TYPES.map((t) => [t.value, t])
+) as Record<MeetingType, (typeof MEETING_TYPES)[number]>;
 
 export const VAULT_SERVICES = [
   "Neon Postgres",

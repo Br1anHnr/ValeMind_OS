@@ -73,6 +73,7 @@ interface SearchResults {
     id: string;
     title: string;
     clientCompany: string | null;
+    leadCompany?: string | null;
   }[];
   secrets?: {
     id: string;
@@ -529,7 +530,7 @@ export function AppShell({
                         {results.meetings.map((m) => (
                           <Link
                             key={m.id}
-                            href={`/reunioes?q=${encodeURIComponent(m.title)}`}
+                            href={`/reunioes/${m.id}`}
                             onClick={() => setSearchOpen(false)}
                             className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm hover:bg-slate-50"
                           >
@@ -537,9 +538,9 @@ export function AppShell({
                             <span className="truncate font-medium text-slate-900">
                               {m.title}
                             </span>
-                            {m.clientCompany ? (
+                            {m.clientCompany || m.leadCompany ? (
                               <span className="truncate text-xs text-slate-500">
-                                {m.clientCompany}
+                                {m.clientCompany || m.leadCompany}
                               </span>
                             ) : null}
                           </Link>

@@ -94,7 +94,11 @@ export const financialEntryTypeEnum = pgEnum("financial_entry_type", [
   "recorrente",
 ]);
 
-export const meetingTypeEnum = pgEnum("meeting_type", ["interna", "cliente"]);
+export const meetingTypeEnum = pgEnum("meeting_type", [
+  "interna",
+  "cliente",
+  "comercial",
+]);
 
 export const credentialTypeEnum = pgEnum("credential_type", [
   "senha",
@@ -430,6 +434,8 @@ export const meetings = pgTable(
     title: text("title").notNull(),
     meetingDate: timestamp("meeting_date", { withTimezone: true }).notNull(),
     meetingType: meetingTypeEnum("meeting_type").notNull().default("cliente"),
+    template: text("template").notNull().default("em_branco"),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
     clientId: uuid("client_id").references(() => clients.id, {
       onDelete: "set null",
     }),
@@ -437,11 +443,13 @@ export const meetings = pgTable(
       onDelete: "set null",
     }),
     participants: text("participants"),
+    content: text("content").notNull().default(""),
     topicsDiscussed: text("topics_discussed"),
     decisions: text("decisions"),
     nextActions: text("next_actions"),
     responsibles: text("responsibles"),
     dueDate: date("due_date"),
+    externalUrl: text("external_url"),
     notes: text("notes"),
     createdById: uuid("created_by_id").references(() => users.id, {
       onDelete: "set null",
@@ -450,6 +458,7 @@ export const meetings = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    index("meetings_lead_id_idx").on(table.leadId),
     index("meetings_client_id_idx").on(table.clientId),
     index("meetings_project_id_idx").on(table.projectId),
     index("meetings_date_idx").on(table.meetingDate),

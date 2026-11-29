@@ -266,14 +266,21 @@ export const meetingInputSchema = z.object({
   title: z.string().trim().min(1, "Título da reunião é obrigatório"),
   meetingDate: z.string().trim().min(8, "Data da reunião é obrigatória"),
   meetingType: z.enum(meetingTypeEnum.enumValues).default("cliente"),
+  template: z
+    .enum(["comercial", "cliente_alinhamento", "semanal_interna", "em_branco"])
+    .optional()
+    .default("em_branco"),
+  leadId: optionalUuid,
   clientId: optionalUuid,
   projectId: optionalUuid,
   participants: optionalString,
+  content: z.string().optional().default(""),
   topicsDiscussed: optionalString,
   decisions: optionalString,
   nextActions: optionalString,
   responsibles: optionalString,
   dueDate: optionalString,
+  externalUrl: optionalString,
   notes: optionalString,
 });
 
