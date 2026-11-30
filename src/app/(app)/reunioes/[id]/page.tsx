@@ -34,6 +34,7 @@ import {
 } from "@/lib/meeting-templates";
 import { formatDate, toDateInputValue } from "@/lib/format";
 import { stripHtmlToPreview } from "@/lib/sanitize-html";
+import { fetchJsonCached, invalidateApiCache } from "@/lib/client-cache";
 import { MeetingEditor } from "@/components/MeetingEditor";
 import {
   TaskFormModal,
@@ -198,6 +199,7 @@ export default function MeetingDocumentPage() {
         }
         setSaveState("saved");
         setLastSavedAt(new Date());
+        invalidateApiCache("/api/meetings");
       } catch (err) {
         setSaveState("error");
         setSaveError(
@@ -267,12 +269,20 @@ export default function MeetingDocumentPage() {
       setLoadError(null);
       setNotFound(false);
       try {
-        const [mRes, cRes, pRes, lRes, uRes] = await Promise.all([
+        const [mRes, cData, pData, lData, uData] = await Promise.all([
           fetch(`/api/meetings/${id}`),
-          fetch("/api/clients"),
-          fetch("/api/projects"),
-          fetch("/api/leads"),
-          fetch("/api/users"),
+          fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+            maxAgeMs: 45_000,
+          }).catch(() => null),
+          fetchJsonCached<{ projects: SimpleProject[] }>("/api/projects", {
+            maxAgeMs: 45_000,
+          }).catch(() => null),
+          fetchJsonCached<{ leads: SimpleLead[] }>("/api/leads", {
+            maxAgeMs: 45_000,
+          }).catch(() => null),
+          fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+            maxAgeMs: 60_000,
+          }).catch(() => null),
         ]);
 
         if (!active) return;
@@ -331,10 +341,10 @@ export default function MeetingDocumentPage() {
           externalUrl: m.externalUrl ?? "",
         };
 
-        if (cRes.ok) setClients((await cRes.json()).clients ?? []);
-        if (pRes.ok) setProjects((await pRes.json()).projects ?? []);
-        if (lRes.ok) setLeads((await lRes.json()).leads ?? []);
-        if (uRes.ok) setUsers((await uRes.json()).users ?? []);
+        if (cData) setClients(cData.clients ?? []);
+        if (pData) setProjects(pData.projects ?? []);
+        if (lData) setLeads(lData.leads ?? []);
+        if (uData) setUsers(uData.users ?? []);
       } catch (err) {
         if (active) {
           setLoadError(

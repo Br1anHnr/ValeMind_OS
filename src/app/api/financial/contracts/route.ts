@@ -221,7 +221,7 @@ export async function POST(request: Request) {
     }
 
     // Gera mensalidades recorrentes automaticamente
-    await syncRecurringFinancialEntries();
+    await syncRecurringFinancialEntries({ force: true });
 
     await logActivity({
       userId: authUser.id,

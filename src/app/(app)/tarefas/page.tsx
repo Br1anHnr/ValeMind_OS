@@ -22,6 +22,7 @@ import {
 } from "@/lib/constants";
 import type { TaskStatus } from "@/db/schema";
 import { formatDate, isTaskOverdue } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   TaskFormModal,
   type SimpleProject,
@@ -65,43 +66,64 @@ export default function TarefasPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (view !== "by_project") qs.set("view", view);
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (priorityFilter !== "all") qs.set("priority", priorityFilter);
+    if (projectFilter !== "all") qs.set("projectId", projectFilter);
+    if (assigneeFilter !== "all" && view !== "mine") {
+      qs.set("assigneeId", assigneeFilter);
+    }
+    const url = `/api/tasks?${qs.toString()}`;
+
+    const cached = getCachedJson<{ tasks: TaskRecord[] }>(url);
+    if (cached) {
+      setTasks(cached.tasks ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (view !== "by_project") qs.set("view", view);
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-      if (priorityFilter !== "all") qs.set("priority", priorityFilter);
-      if (projectFilter !== "all") qs.set("projectId", projectFilter);
-      if (assigneeFilter !== "all" && view !== "mine") {
-        qs.set("assigneeId", assigneeFilter);
-      }
-
-      const [tasksRes, usersRes, projRes, clientsRes] = await Promise.all([
-        fetch(`/api/tasks?${qs.toString()}`),
-        fetch("/api/users"),
-        fetch("/api/projects"),
-        fetch("/api/clients"),
+      const [tasksData, usersData, projData, clientsData] = await Promise.all([
+        fetchJsonCached<{ tasks: TaskRecord[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
+        fetchJsonCached<{ projects: SimpleProject[] }>("/api/projects", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
       ]);
 
-      if (!tasksRes.ok) throw new Error("Erro ao carregar tarefas.");
-      setTasks((await tasksRes.json()).tasks ?? []);
-
-      if (usersRes.ok) setUsers((await usersRes.json()).users ?? []);
-      if (projRes.ok) setProjects((await projRes.json()).projects ?? []);
-      if (clientsRes.ok) setClients((await clientsRes.json()).clients ?? []);
+      setTasks(tasksData.tasks ?? []);
+      if (usersData) setUsers(usersData.users ?? []);
+      if (projData) setProjects(projData.projects ?? []);
+      if (clientsData) setClients(clientsData.clients ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar tarefas.");
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar tarefas."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [view, search, statusFilter, priorityFilter, projectFilter, assigneeFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleQuickStatus(taskId: string, status: TaskStatus) {
     setTasks((prev) =>
@@ -112,13 +134,19 @@ export default function TarefasPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
+    invalidateApiCache("/api/tasks");
+    invalidateApiCache("/api/dashboard");
     if (!res.ok) loadData();
   }
 
   async function handleDelete(task: TaskRecord) {
     if (!confirm(`Excluir a tarefa "${task.title}"?`)) return;
     const res = await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
-    if (res.ok) loadData();
+    if (res.ok) {
+      invalidateApiCache("/api/tasks");
+      invalidateApiCache("/api/dashboard");
+      loadData();
+    }
   }
 
   // Agrupamento por projeto para a visao "Por projeto"

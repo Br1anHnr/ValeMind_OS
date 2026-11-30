@@ -109,9 +109,13 @@ export default function CofrePage() {
   }, [search, serviceFilter, projectFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   function hideSecret(id: string) {
     if (hideTimersRef.current[id]) {

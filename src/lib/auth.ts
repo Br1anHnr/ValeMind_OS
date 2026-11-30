@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq, and, gt } from "drizzle-orm";
@@ -8,6 +9,37 @@ import { hasPermission, type AuthUser, type Permission } from "@/lib/permissions
 
 export const SESSION_COOKIE_NAME = "valemind_session";
 const SESSION_DURATION_DAYS = 14;
+const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_MAX_ENTRIES = 200;
+
+interface CachedSessionEntry {
+  user: AuthUser | null;
+  expiresAt: number;
+}
+
+const globalForAuthCache = globalThis as unknown as {
+  valemindSessionCache?: Map<string, CachedSessionEntry>;
+  valemindSessionInflight?: Map<string, Promise<AuthUser | null>>;
+};
+
+const sessionCache =
+  globalForAuthCache.valemindSessionCache ??
+  (globalForAuthCache.valemindSessionCache = new Map());
+const sessionInflight =
+  globalForAuthCache.valemindSessionInflight ??
+  (globalForAuthCache.valemindSessionInflight = new Map());
+
+export function invalidateUserSessionsCache(userId?: string): void {
+  if (!userId) {
+    sessionCache.clear();
+    return;
+  }
+  for (const [key, entry] of sessionCache.entries()) {
+    if (!entry.user || entry.user.id === userId) {
+      sessionCache.delete(key);
+    }
+  }
+}
 
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET;
@@ -73,7 +105,9 @@ export async function destroySession(): Promise<void> {
   if (signedCookie) {
     const rawToken = verifySignedToken(signedCookie);
     if (rawToken) {
-      await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(rawToken)));
+      const tokenHash = hashToken(rawToken);
+      sessionCache.delete(tokenHash);
+      await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
     }
   }
 
@@ -86,7 +120,64 @@ export async function destroySession(): Promise<void> {
   });
 }
 
-export async function getCurrentUser(): Promise<AuthUser | null> {
+async function resolveSessionUser(tokenHash: string): Promise<AuthUser | null> {
+  const now = Date.now();
+  const cached = sessionCache.get(tokenHash);
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
+  }
+
+  const inflight = sessionInflight.get(tokenHash);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    try {
+      const rows = await db
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          role: users.role,
+          active: users.active,
+        })
+        .from(sessions)
+        .innerJoin(users, eq(sessions.userId, users.id))
+        .where(
+          and(
+            eq(sessions.tokenHash, tokenHash),
+            gt(sessions.expiresAt, new Date()),
+            eq(users.active, true)
+          )
+        )
+        .limit(1);
+
+      const user = rows[0] ?? null;
+
+      if (sessionCache.size >= SESSION_CACHE_MAX_ENTRIES) {
+        const oldestKey = sessionCache.keys().next().value;
+        if (oldestKey) sessionCache.delete(oldestKey);
+      }
+
+      if (user) {
+        sessionCache.set(tokenHash, {
+          user,
+          expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+        });
+      } else {
+        sessionCache.delete(tokenHash);
+      }
+
+      return user;
+    } finally {
+      sessionInflight.delete(tokenHash);
+    }
+  })();
+
+  sessionInflight.set(tokenHash, promise);
+  return promise;
+}
+
+export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   const cookieStore = await cookies();
   const signedCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!signedCookie) return null;
@@ -94,28 +185,8 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const rawToken = verifySignedToken(signedCookie);
   if (!rawToken) return null;
 
-  const tokenHash = hashToken(rawToken);
-  const rows = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      role: users.role,
-      active: users.active,
-    })
-    .from(sessions)
-    .innerJoin(users, eq(sessions.userId, users.id))
-    .where(
-      and(
-        eq(sessions.tokenHash, tokenHash),
-        gt(sessions.expiresAt, new Date()),
-        eq(users.active, true)
-      )
-    )
-    .limit(1);
-
-  return rows[0] ?? null;
-}
+  return resolveSessionUser(hashToken(rawToken));
+});
 
 export async function requireUser(permission?: Permission): Promise<AuthUser> {
   const user = await getCurrentUser();

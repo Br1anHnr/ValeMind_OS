@@ -16,6 +16,7 @@ import {
 import { LEAD_SOURCES, LEAD_STAGES, LEAD_STAGE_MAP } from "@/lib/constants";
 import type { LeadStage } from "@/db/schema";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   LeadFormModal,
   type LeadRecord,
@@ -45,39 +46,52 @@ export default function LeadsPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (stageFilter !== "all") qs.set("stage", stageFilter);
+    if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
+    if (sourceFilter !== "all") qs.set("source", sourceFilter);
+    const url = `/api/leads?${qs.toString()}`;
+
+    const cached = getCachedJson<{ leads: LeadRecord[] }>(url);
+    if (cached) {
+      setLeads(cached.leads ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (stageFilter !== "all") qs.set("stage", stageFilter);
-      if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
-      if (sourceFilter !== "all") qs.set("source", sourceFilter);
-
-      const [leadsRes, usersRes] = await Promise.all([
-        fetch(`/api/leads?${qs.toString()}`),
-        fetch("/api/users"),
+      const [leadsData, usersData] = await Promise.all([
+        fetchJsonCached<{ leads: LeadRecord[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
       ]);
 
-      if (!leadsRes.ok) throw new Error("Não foi possível carregar os leads.");
-      const leadsData = await leadsRes.json();
       setLeads(leadsData.leads ?? []);
-
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setUsers(usersData.users ?? []);
-      }
+      if (usersData) setUsers(usersData.users ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar leads.");
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar leads."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, stageFilter, ownerFilter, sourceFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleQuickStageChange(leadId: string, newStage: LeadStage) {
     setLeads((prev) =>
@@ -88,6 +102,8 @@ export default function LeadsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ stage: newStage }),
     });
+    invalidateApiCache("/api/leads");
+    invalidateApiCache("/api/dashboard");
     if (!res.ok) {
       loadData();
     }
@@ -99,6 +115,8 @@ export default function LeadsPage() {
     }
     const res = await fetch(`/api/leads/${lead.id}`, { method: "DELETE" });
     if (res.ok) {
+      invalidateApiCache("/api/leads");
+      invalidateApiCache("/api/dashboard");
       loadData();
     }
   }

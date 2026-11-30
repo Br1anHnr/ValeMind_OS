@@ -31,6 +31,7 @@ import {
   formatCurrency,
   formatDate,
 } from "@/lib/format";
+import { fetchJsonCached, getCachedJson } from "@/lib/client-cache";
 import {
   buildStandardContractText,
   type ClientTemplateData,
@@ -111,38 +112,58 @@ export default function ContratosPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    const url = `/api/contracts?${qs.toString()}`;
+
+    const cached = getCachedJson<{ contracts: ContractListItem[] }>(url);
+    if (cached) {
+      setContracts(cached.contracts ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-
-      const [cRes, cliRes, projRes, compRes] = await Promise.all([
-        fetch(`/api/contracts?${qs.toString()}`),
-        fetch("/api/clients"),
-        fetch("/api/projects"),
-        fetch("/api/company"),
+      const [cData, cliData, projData, compData] = await Promise.all([
+        fetchJsonCached<{ contracts: ContractListItem[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ clients: ClientFull[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ projects: ProjectFull[] }>("/api/projects", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ company: CompanyTemplateData }>("/api/company", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
       ]);
 
-      if (!cRes.ok) throw new Error("Erro ao carregar contratos.");
-      setContracts((await cRes.json()).contracts ?? []);
-      if (cliRes.ok) setClients((await cliRes.json()).clients ?? []);
-      if (projRes.ok) setProjects((await projRes.json()).projects ?? []);
-      if (compRes.ok) setCompany((await compRes.json()).company ?? {});
+      setContracts(cData.contracts ?? []);
+      if (cliData) setClients(cliData.clients ?? []);
+      if (projData) setProjects(projData.projects ?? []);
+      if (compData) setCompany(compData.company ?? {});
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar contratos."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar contratos."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   function generateDraftText(overrides?: {
     clientId?: string;

@@ -79,46 +79,50 @@ export async function GET(request: Request) {
     conditions.push(eq(financialEntries.projectId, projectCheck.value));
   }
 
-  const [entries, allEntries, contracts] = await Promise.all([
-    db
-      .select({
-        id: financialEntries.id,
-        clientId: financialEntries.clientId,
-        clientCompany: clients.company,
-        projectId: financialEntries.projectId,
-        projectName: projects.name,
-        recurringPaymentId: financialEntries.recurringPaymentId,
-        description: financialEntries.description,
-        entryType: financialEntries.entryType,
-        referenceMonth: financialEntries.referenceMonth,
-        amount: financialEntries.amount,
-        dueDate: financialEntries.dueDate,
-        paidAt: financialEntries.paidAt,
-        status: financialEntries.status,
-        paymentMethod: financialEntries.paymentMethod,
-        notes: financialEntries.notes,
-        createdAt: financialEntries.createdAt,
-      })
-      .from(financialEntries)
-      .innerJoin(clients, eq(financialEntries.clientId, clients.id))
-      .leftJoin(projects, eq(financialEntries.projectId, projects.id))
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(asc(financialEntries.dueDate), desc(financialEntries.createdAt)),
-    db
-      .select({
-        id: financialEntries.id,
-        projectId: financialEntries.projectId,
-        projectName: projects.name,
-        clientCompany: clients.company,
-        entryType: financialEntries.entryType,
-        amount: financialEntries.amount,
-        dueDate: financialEntries.dueDate,
-        paidAt: financialEntries.paidAt,
-        status: financialEntries.status,
-      })
-      .from(financialEntries)
-      .innerJoin(clients, eq(financialEntries.clientId, clients.id))
-      .leftJoin(projects, eq(financialEntries.projectId, projects.id)),
+  const entriesQuery = db
+    .select({
+      id: financialEntries.id,
+      clientId: financialEntries.clientId,
+      clientCompany: clients.company,
+      projectId: financialEntries.projectId,
+      projectName: projects.name,
+      recurringPaymentId: financialEntries.recurringPaymentId,
+      description: financialEntries.description,
+      entryType: financialEntries.entryType,
+      referenceMonth: financialEntries.referenceMonth,
+      amount: financialEntries.amount,
+      dueDate: financialEntries.dueDate,
+      paidAt: financialEntries.paidAt,
+      status: financialEntries.status,
+      paymentMethod: financialEntries.paymentMethod,
+      notes: financialEntries.notes,
+      createdAt: financialEntries.createdAt,
+    })
+    .from(financialEntries)
+    .innerJoin(clients, eq(financialEntries.clientId, clients.id))
+    .leftJoin(projects, eq(financialEntries.projectId, projects.id))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(asc(financialEntries.dueDate), desc(financialEntries.createdAt));
+
+  const [entries, extraAllEntries, contracts] = await Promise.all([
+    entriesQuery,
+    conditions.length > 0
+      ? db
+          .select({
+            id: financialEntries.id,
+            projectId: financialEntries.projectId,
+            projectName: projects.name,
+            clientCompany: clients.company,
+            entryType: financialEntries.entryType,
+            amount: financialEntries.amount,
+            dueDate: financialEntries.dueDate,
+            paidAt: financialEntries.paidAt,
+            status: financialEntries.status,
+          })
+          .from(financialEntries)
+          .innerJoin(clients, eq(financialEntries.clientId, clients.id))
+          .leftJoin(projects, eq(financialEntries.projectId, projects.id))
+      : Promise.resolve(null),
     db
       .select({
         id: recurringPayments.id,
@@ -142,6 +146,8 @@ export async function GET(request: Request) {
       .innerJoin(clients, eq(recurringPayments.clientId, clients.id))
       .orderBy(desc(recurringPayments.updatedAt)),
   ]);
+
+  const allEntries = extraAllEntries ?? entries;
 
   const today = getTodayYmd();
   const currentMonthPrefix = today.slice(0, 7);

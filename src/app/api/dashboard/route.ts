@@ -46,7 +46,6 @@ export async function GET(request: Request) {
 
   const [
     allLeads,
-    periodLeads,
     periodProposals,
     allClients,
     allProjects,
@@ -70,22 +69,6 @@ export async function GET(request: Request) {
       })
       .from(leads)
       .leftJoin(users, eq(leads.ownerId, users.id)),
-    periodStart
-      ? db
-          .select({
-            id: leads.id,
-            stage: leads.stage,
-            potentialValue: leads.potentialValue,
-          })
-          .from(leads)
-          .where(gte(leads.createdAt, periodStart))
-      : db
-          .select({
-            id: leads.id,
-            stage: leads.stage,
-            potentialValue: leads.potentialValue,
-          })
-          .from(leads),
     periodStart
       ? db
           .select({
@@ -193,6 +176,9 @@ export async function GET(request: Request) {
   ]);
 
   // Comercial
+  const periodLeads = periodStart
+    ? allLeads.filter((l) => new Date(l.createdAt) >= periodStart)
+    : allLeads;
   const newLeadsCount = periodLeads.length;
   const contactedCount = periodLeads.filter(
     (l) => LEAD_STAGE_ORDER[l.stage] >= LEAD_STAGE_ORDER.contatado

@@ -14,6 +14,7 @@ import {
 import { LEAD_STAGES } from "@/lib/constants";
 import type { LeadStage } from "@/db/schema";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   LeadFormModal,
   type LeadRecord,
@@ -38,37 +39,50 @@ export default function PipelinePage() {
   const [convertingLead, setConvertingLead] = useState<LeadRecord | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
+    const url = `/api/leads?${qs.toString()}`;
+
+    const cached = getCachedJson<{ leads: LeadRecord[] }>(url);
+    if (cached) {
+      setLeads(cached.leads ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
-
-      const [leadsRes, usersRes] = await Promise.all([
-        fetch(`/api/leads?${qs.toString()}`),
-        fetch("/api/users"),
+      const [leadsData, usersData] = await Promise.all([
+        fetchJsonCached<{ leads: LeadRecord[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
       ]);
 
-      if (!leadsRes.ok) throw new Error("Erro ao carregar pipeline.");
-      const leadsData = await leadsRes.json();
       setLeads(leadsData.leads ?? []);
-
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setUsers(usersData.users ?? []);
-      }
+      if (usersData) setUsers(usersData.users ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar pipeline.");
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar pipeline."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, ownerFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function moveLeadToStage(leadId: string, newStage: LeadStage) {
     const current = leads.find((l) => l.id === leadId);
@@ -84,6 +98,8 @@ export default function PipelinePage() {
       body: JSON.stringify({ stage: newStage }),
     });
 
+    invalidateApiCache("/api/leads");
+    invalidateApiCache("/api/dashboard");
     if (!res.ok) {
       loadData();
     }

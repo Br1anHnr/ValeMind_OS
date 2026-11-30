@@ -18,6 +18,7 @@ import {
   formatCurrency,
   formatDate,
 } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   ProposalFormModal,
   type ProposalRecord,
@@ -42,41 +43,59 @@ export default function PropostasPage() {
   const [editing, setEditing] = useState<ProposalRecord | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
+    const url = `/api/proposals?${qs.toString()}`;
+
+    const cached = getCachedJson<{ proposals: ProposalRecord[] }>(url);
+    if (cached) {
+      setProposals(cached.proposals ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-      if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
-
-      const [propRes, usersRes, leadsRes, clientsRes] = await Promise.all([
-        fetch(`/api/proposals?${qs.toString()}`),
-        fetch("/api/users"),
-        fetch("/api/leads"),
-        fetch("/api/clients"),
+      const [propJson, usersData, leadsData, clientsData] = await Promise.all([
+        fetchJsonCached<{ proposals: ProposalRecord[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
+        fetchJsonCached<{ leads: SimpleLead[] }>("/api/leads", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
       ]);
 
-      if (!propRes.ok) throw new Error("Erro ao carregar propostas.");
-      const propJson = await propRes.json();
       setProposals(propJson.proposals ?? []);
-
-      if (usersRes.ok) setUsers((await usersRes.json()).users ?? []);
-      if (leadsRes.ok) setLeads((await leadsRes.json()).leads ?? []);
-      if (clientsRes.ok) setClients((await clientsRes.json()).clients ?? []);
+      if (usersData) setUsers(usersData.users ?? []);
+      if (leadsData) setLeads(leadsData.leads ?? []);
+      if (clientsData) setClients(clientsData.clients ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar propostas."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar propostas."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter, ownerFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleQuickStatus(id: string, status: ProposalStatus) {
     setProposals((prev) =>
@@ -87,13 +106,19 @@ export default function PropostasPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
+    invalidateApiCache("/api/proposals");
+    invalidateApiCache("/api/dashboard");
     if (!res.ok) loadData();
   }
 
   async function handleDelete(item: ProposalRecord) {
     if (!confirm(`Excluir a proposta "${item.title}"?`)) return;
     const res = await fetch(`/api/proposals/${item.id}`, { method: "DELETE" });
-    if (res.ok) loadData();
+    if (res.ok) {
+      invalidateApiCache("/api/proposals");
+      invalidateApiCache("/api/dashboard");
+      loadData();
+    }
   }
 
   const openProposalsValue = proposals

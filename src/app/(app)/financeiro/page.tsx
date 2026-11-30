@@ -22,6 +22,7 @@ import {
 } from "@/lib/constants";
 import type { FinancialEntryType, FinancialStatus } from "@/db/schema";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { fetchJsonCached, getCachedJson } from "@/lib/client-cache";
 import { Modal } from "@/components/Modal";
 import type { SimpleClient } from "@/components/ProjectFormModal";
 import type { SimpleProject } from "@/components/TaskFormModal";
@@ -135,41 +136,66 @@ export default function FinanceiroPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (typeFilter !== "all") qs.set("entryType", typeFilter);
+    const url = `/api/financial?${qs.toString()}`;
+
+    const cached = getCachedJson<{
+      entries?: FinancialEntryItem[];
+      contracts?: ContractItem[];
+      summary?: FinanceSummary | null;
+    }>(url);
+    if (cached) {
+      setEntries(cached.entries ?? []);
+      setContracts(cached.contracts ?? []);
+      setSummary(cached.summary ?? null);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-      if (typeFilter !== "all") qs.set("entryType", typeFilter);
-
-      const [finRes, clientsRes, projRes] = await Promise.all([
-        fetch(`/api/financial?${qs.toString()}`),
-        fetch("/api/clients"),
-        fetch("/api/projects"),
+      const [finData, clientsData, projData] = await Promise.all([
+        fetchJsonCached<{
+          entries?: FinancialEntryItem[];
+          contracts?: ContractItem[];
+          summary?: FinanceSummary | null;
+        }>(url, { force: Boolean(cached) }),
+        fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ projects: SimpleProject[] }>("/api/projects", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
       ]);
 
-      if (!finRes.ok) throw new Error("Erro ao carregar financeiro.");
-      const finData = await finRes.json();
       setEntries(finData.entries ?? []);
       setContracts(finData.contracts ?? []);
       setSummary(finData.summary ?? null);
 
-      if (clientsRes.ok) setClients((await clientsRes.json()).clients ?? []);
-      if (projRes.ok) setProjects((await projRes.json()).projects ?? []);
+      if (clientsData) setClients(clientsData.clients ?? []);
+      if (projData) setProjects(projData.projects ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar financeiro."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar financeiro."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter, typeFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   function openNewEntry() {
     setFormError(null);

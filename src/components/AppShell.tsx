@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { AuthUser } from "@/lib/permissions";
 import { getInitials } from "@/lib/format";
+import { clearApiCache, prefetchJson } from "@/lib/client-cache";
 import {
   LEAD_STAGE_MAP,
   PROJECT_STATUS_MAP,
@@ -136,6 +137,20 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+const NAV_PREFETCH_API: Record<string, string[]> = {
+  "/": ["/api/dashboard?period=30d"],
+  "/comercial/leads": ["/api/leads?", "/api/users"],
+  "/comercial/pipeline": ["/api/leads?", "/api/users"],
+  "/comercial/propostas": ["/api/proposals?", "/api/users"],
+  "/clientes": ["/api/clients?", "/api/users"],
+  "/projetos": ["/api/projects?", "/api/clients", "/api/users"],
+  "/tarefas": ["/api/tasks?view=all", "/api/users", "/api/projects", "/api/clients"],
+  "/reunioes": ["/api/meetings?", "/api/clients", "/api/projects", "/api/leads"],
+  "/financeiro": ["/api/financial?", "/api/clients", "/api/projects"],
+  "/contratos": ["/api/contracts?", "/api/clients", "/api/projects", "/api/company"],
+  "/configuracoes": ["/api/users", "/api/company"],
+};
+
 export function AppShell({
   user,
   children,
@@ -207,6 +222,7 @@ export function AppShell({
   async function handleLogout() {
     setLoggingOut(true);
     try {
+      clearApiCache();
       await fetch("/api/auth/logout", { method: "POST" });
       router.push("/login");
       router.refresh();
@@ -261,6 +277,14 @@ export function AppShell({
                   <Link
                     key={item.href}
                     href={item.href}
+                    onMouseEnter={() => {
+                      const urls = NAV_PREFETCH_API[item.href];
+                      if (urls) urls.forEach((u) => prefetchJson(u));
+                    }}
+                    onFocus={() => {
+                      const urls = NAV_PREFETCH_API[item.href];
+                      if (urls) urls.forEach((u) => prefetchJson(u));
+                    }}
                     className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
                       active
                         ? "bg-indigo-600 text-white shadow-sm"

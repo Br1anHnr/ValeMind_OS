@@ -30,6 +30,7 @@ import {
 import type { MeetingType } from "@/db/schema";
 import { formatDate } from "@/lib/format";
 import { stripHtmlToPreview } from "@/lib/sanitize-html";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import { Modal } from "@/components/Modal";
 import type { SimpleClient } from "@/components/ProjectFormModal";
 import type { SimpleProject } from "@/components/TaskFormModal";
@@ -145,39 +146,59 @@ export default function ReunioesPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (typeFilter !== "all") qs.set("meetingType", typeFilter);
+    if (clientFilter !== "all") qs.set("clientId", clientFilter);
+    const url = `/api/meetings?${qs.toString()}`;
+
+    const cached = getCachedJson<{ meetings: MeetingItem[] }>(url);
+    if (cached) {
+      setMeetings(cached.meetings ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (typeFilter !== "all") qs.set("meetingType", typeFilter);
-      if (clientFilter !== "all") qs.set("clientId", clientFilter);
-
-      const [mRes, cRes, pRes, lRes] = await Promise.all([
-        fetch(`/api/meetings?${qs.toString()}`),
-        fetch("/api/clients"),
-        fetch("/api/projects"),
-        fetch("/api/leads"),
+      const [mData, cData, pData, lData] = await Promise.all([
+        fetchJsonCached<{ meetings: MeetingItem[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ projects: SimpleProject[] }>("/api/projects", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ leads: SimpleLead[] }>("/api/leads", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
       ]);
 
-      if (!mRes.ok) throw new Error("Erro ao carregar reuniões.");
-      setMeetings((await mRes.json()).meetings ?? []);
-      if (cRes.ok) setClients((await cRes.json()).clients ?? []);
-      if (pRes.ok) setProjects((await pRes.json()).projects ?? []);
-      if (lRes.ok) setLeads((await lRes.json()).leads ?? []);
+      setMeetings(mData.meetings ?? []);
+      if (cData) setClients(cData.clients ?? []);
+      if (pData) setProjects(pData.projects ?? []);
+      if (lData) setLeads(lData.leads ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar reuniões."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar reuniões."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, typeFilter, clientFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleQuickCreateFromTemplate(tplId: MeetingTemplateId) {
     if (creatingTemplate) return;
@@ -269,7 +290,10 @@ export default function ReunioesPage() {
   async function handleDelete(item: MeetingItem) {
     if (!confirm(`Excluir a ata "${item.title}"?`)) return;
     const res = await fetch(`/api/meetings/${item.id}`, { method: "DELETE" });
-    if (res.ok) loadData();
+    if (res.ok) {
+      invalidateApiCache("/api/meetings");
+      loadData();
+    }
   }
 
   return (

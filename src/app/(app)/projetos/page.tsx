@@ -20,6 +20,7 @@ import {
   formatDate,
   isProjectOverdue,
 } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   ProjectFormModal,
   type ProjectFormData,
@@ -52,46 +53,56 @@ export default function ProjetosPage() {
   );
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (clientFilter !== "all") qs.set("clientId", clientFilter);
+    if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
+    const url = `/api/projects?${qs.toString()}`;
+
+    const cached = getCachedJson<{ projects: ProjectListItem[] }>(url);
+    if (cached) {
+      setProjects(cached.projects ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-      if (clientFilter !== "all") qs.set("clientId", clientFilter);
-      if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
-
-      const [projRes, clientsRes, usersRes] = await Promise.all([
-        fetch(`/api/projects?${qs.toString()}`),
-        fetch("/api/clients"),
-        fetch("/api/users"),
+      const [projData, cData, uData] = await Promise.all([
+        fetchJsonCached<{ projects: ProjectListItem[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+          maxAgeMs: 45_000,
+        }).catch(() => null),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
       ]);
 
-      if (!projRes.ok) throw new Error("Erro ao carregar projetos.");
-      const projData = await projRes.json();
       setProjects(projData.projects ?? []);
-
-      if (clientsRes.ok) {
-        const cData = await clientsRes.json();
-        setClients(cData.clients ?? []);
-      }
-      if (usersRes.ok) {
-        const uData = await usersRes.json();
-        setUsers(uData.users ?? []);
-      }
+      if (cData) setClients(cData.clients ?? []);
+      if (uData) setUsers(uData.users ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar projetos."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar projetos."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter, clientFilter, ownerFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleQuickStatus(projectId: string, status: ProjectStatus) {
     setProjects((prev) =>
@@ -102,6 +113,8 @@ export default function ProjetosPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
+    invalidateApiCache("/api/projects");
+    invalidateApiCache("/api/dashboard");
     if (!res.ok) loadData();
   }
 
@@ -110,7 +123,11 @@ export default function ProjetosPage() {
     const res = await fetch(`/api/projects/${project.id}`, {
       method: "DELETE",
     });
-    if (res.ok) loadData();
+    if (res.ok) {
+      invalidateApiCache("/api/projects");
+      invalidateApiCache("/api/dashboard");
+      loadData();
+    }
   }
 
   return (

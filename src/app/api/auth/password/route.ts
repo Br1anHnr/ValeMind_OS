@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
-import { createSession, requireApiUser } from "@/lib/auth";
+import {
+  createSession,
+  invalidateUserSessionsCache,
+  requireApiUser,
+} from "@/lib/auth";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { changePasswordSchema } from "@/lib/validators";
 import { parseJsonBody } from "@/lib/api-utils";
@@ -54,6 +58,8 @@ export async function PATCH(request: Request) {
       // Revoga todas as sessões anteriores deste usuário
       await tx.delete(sessions).where(eq(sessions.userId, authUser.id));
     });
+
+    invalidateUserSessionsCache(authUser.id);
 
     // Emite nova sessão limpa para o dispositivo atual
     await createSession(authUser.id);

@@ -37,6 +37,7 @@ import {
   isProjectOverdue,
   isTaskOverdue,
 } from "@/lib/format";
+import { fetchJsonCached, getCachedJson } from "@/lib/client-cache";
 
 interface DashboardData {
   period: string;
@@ -152,17 +153,26 @@ export default function DashboardPage() {
   const [addingGoal, setAddingGoal] = useState(false);
 
   const loadDashboard = useCallback(async () => {
-    setLoading(true);
+    const url = `/api/dashboard?period=${period}`;
+    const cached = getCachedJson<DashboardData>(url);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const res = await fetch(`/api/dashboard?period=${period}`);
-      if (!res.ok) throw new Error("Não foi possível carregar o dashboard.");
-      const json = (await res.json()) as DashboardData;
+      const json = await fetchJsonCached<DashboardData>(url, {
+        force: Boolean(cached),
+      });
       setData(json);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar o dashboard."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar o dashboard."
+        );
+      }
     } finally {
       setLoading(false);
     }

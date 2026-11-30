@@ -13,6 +13,7 @@ import {
 import { CLIENT_STATUSES, CLIENT_STATUS_MAP } from "@/lib/constants";
 import type { ClientStatus, ImportantLink } from "@/db/schema";
 import { formatCurrency } from "@/lib/format";
+import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
 import {
   ClientFormModal,
   type ClientFormData,
@@ -45,40 +46,51 @@ export default function ClientesPage() {
   );
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
+    const url = `/api/clients?${qs.toString()}`;
+
+    const cached = getCachedJson<{ clients: ClientListItem[] }>(url);
+    if (cached) {
+      setClients(cached.clients ?? []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (search.trim()) qs.set("search", search.trim());
-      if (statusFilter !== "all") qs.set("status", statusFilter);
-      if (ownerFilter !== "all") qs.set("ownerId", ownerFilter);
-
-      const [clientsRes, usersRes] = await Promise.all([
-        fetch(`/api/clients?${qs.toString()}`),
-        fetch("/api/users"),
+      const [clientsData, usersData] = await Promise.all([
+        fetchJsonCached<{ clients: ClientListItem[] }>(url, {
+          force: Boolean(cached),
+        }),
+        fetchJsonCached<{ users: SimpleUser[] }>("/api/users", {
+          maxAgeMs: 60_000,
+        }).catch(() => null),
       ]);
 
-      if (!clientsRes.ok) throw new Error("Erro ao carregar clientes.");
-      const clientsData = await clientsRes.json();
       setClients(clientsData.clients ?? []);
-
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setUsers(usersData.users ?? []);
-      }
+      if (usersData) setUsers(usersData.users ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar clientes."
-      );
+      if (!cached) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao carregar clientes."
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter, ownerFilter]);
 
   useEffect(() => {
+    if (!search.trim()) {
+      void loadData();
+      return;
+    }
     const timer = setTimeout(loadData, 150);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, search]);
 
   async function handleDelete(client: ClientListItem) {
     if (
@@ -90,6 +102,8 @@ export default function ClientesPage() {
     }
     const res = await fetch(`/api/clients/${client.id}`, { method: "DELETE" });
     if (res.ok) {
+      invalidateApiCache("/api/clients");
+      invalidateApiCache("/api/dashboard");
       loadData();
     }
   }
