@@ -175,6 +175,9 @@ export default function FinanceiroPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [periodFilter, setPeriodFilter] = useState<"current" | "next" | "all">(
+    "current"
+  );
 
   // Entry modal
   const [entryModalOpen, setEntryModalOpen] = useState(false);
@@ -586,6 +589,23 @@ export default function FinanceiroPage() {
     }
   }
 
+  const nowDate = new Date();
+  const currentYm = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`;
+  const nextMonthDate = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth() + 1,
+    1
+  );
+  const nextYm = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}`;
+
+  const visibleEntries = entries.filter((item) => {
+    if (periodFilter === "all") return true;
+    const ym = item.dueDate.slice(0, 7);
+    if (item.status === "atrasado") return true;
+    if (periodFilter === "current") return ym === currentYm;
+    return ym === currentYm || ym === nextYm;
+  });
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -767,7 +787,10 @@ export default function FinanceiroPage() {
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
-          { id: "entries" as const, label: `Recebimentos (${entries.length})` },
+          {
+            id: "entries" as const,
+            label: `Recebimentos (${visibleEntries.length})`,
+          },
           { id: "expenses" as const, label: `Despesas & Custos (${expenses.length})` },
           { id: "cashflow" as const, label: "Fluxo de Caixa" },
           { id: "contracts" as const, label: `Contratos (${contracts.length})` },
@@ -802,6 +825,36 @@ export default function FinanceiroPage() {
         </div>
       ) : tab === "entries" ? (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+              {[
+                { value: "current" as const, label: "Mês atual" },
+                { value: "next" as const, label: "Atual + Próximo mês" },
+                { value: "all" as const, label: `Todos (${entries.length})` },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPeriodFilter(opt.value)}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                    periodFilter === opt.value
+                      ? "bg-indigo-600 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-500">
+              {periodFilter === "current"
+                ? "Exibindo apenas os vencimentos deste mês (e eventuais atrasados)."
+                : periodFilter === "next"
+                  ? "Exibindo este mês e o próximo mês."
+                  : "Exibindo todo o histórico e previsões cadastradas."}
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs md:grid-cols-12">
             <div className="relative md:col-span-6">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -842,7 +895,7 @@ export default function FinanceiroPage() {
             </div>
           </div>
 
-          {entries.length === 0 ? (
+          {visibleEntries.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
               <Wallet className="mx-auto h-10 w-10 text-slate-300" />
               <h3 className="mt-3 text-base font-semibold text-slate-900">
@@ -885,7 +938,7 @@ export default function FinanceiroPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {entries.map((entry) => {
+                    {visibleEntries.map((entry) => {
                       const st = FINANCIAL_STATUS_MAP[entry.status];
                       return (
                         <tr key={entry.id} className="hover:bg-slate-50/70">

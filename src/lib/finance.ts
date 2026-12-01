@@ -87,7 +87,7 @@ export async function syncRecurringFinancialEntries(options?: {
         )
       );
 
-    const monthsHorizon = 3; // mês atual + 3 meses futuros
+    const monthsHorizon = 1; // apenas mês atual + próximo mês (mantém a lista limpa)
     const allRowsToInsert: (typeof financialEntries.$inferInsert)[] = [];
 
     for (const contract of activeContracts) {
