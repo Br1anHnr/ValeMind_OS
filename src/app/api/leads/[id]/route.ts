@@ -85,7 +85,15 @@ export async function PATCH(
     if (d.website !== undefined) updatePayload.website = d.website;
     if (d.instagram !== undefined) updatePayload.instagram = d.instagram;
     if (d.source !== undefined) updatePayload.source = d.source;
+    if (d.segment !== undefined) updatePayload.segment = d.segment;
+    if (d.region !== undefined) updatePayload.region = d.region;
     if (d.ownerId !== undefined) updatePayload.ownerId = d.ownerId;
+    if (d.portfolioCategoryId !== undefined) {
+      updatePayload.portfolioCategoryId = d.portfolioCategoryId;
+    }
+    if (d.existingClientId !== undefined) {
+      updatePayload.existingClientId = d.existingClientId;
+    }
     if (d.stage !== undefined) updatePayload.stage = d.stage;
     if (d.lastContactAt !== undefined) {
       updatePayload.lastContactAt = parseDateOrNull(d.lastContactAt);
@@ -96,6 +104,24 @@ export async function PATCH(
     }
     if (d.potentialValue !== undefined) {
       updatePayload.potentialValue = parseNumericInput(d.potentialValue);
+    }
+    if (d.potentialSetupValue !== undefined) {
+      updatePayload.potentialSetupValue = parseNumericInput(
+        d.potentialSetupValue
+      );
+    }
+    if (d.potentialMonthlyFee !== undefined) {
+      updatePayload.potentialMonthlyFee = parseNumericInput(
+        d.potentialMonthlyFee
+      );
+    }
+    if (d.probability !== undefined) updatePayload.probability = d.probability;
+    if (d.expectedCloseDate !== undefined) {
+      updatePayload.expectedCloseDate = d.expectedCloseDate || null;
+    }
+    if (d.expectedRecurringStartDate !== undefined) {
+      updatePayload.expectedRecurringStartDate =
+        d.expectedRecurringStartDate || null;
     }
     if (d.notes !== undefined) updatePayload.notes = d.notes;
 

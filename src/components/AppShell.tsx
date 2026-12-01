@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
   CheckSquare,
+  Compass,
   FileSignature,
   FileText,
   FolderKanban,
@@ -107,6 +108,11 @@ const NAV_SECTIONS: NavSection[] = [
     label: "Visão Geral",
     items: [
       { href: "/", label: "Dashboard", icon: LayoutDashboard, exact: true },
+      {
+        href: "/planejamento",
+        label: "Planejamento Estratégico",
+        icon: Compass,
+      },
     ],
   },
   {
@@ -139,6 +145,7 @@ const NAV_SECTIONS: NavSection[] = [
 
 const NAV_PREFETCH_API: Record<string, string[]> = {
   "/": ["/api/dashboard?period=30d"],
+  "/planejamento": ["/api/strategic?year=2027", "/api/users"],
   "/comercial/leads": ["/api/leads?", "/api/users"],
   "/comercial/pipeline": ["/api/leads?", "/api/users"],
   "/comercial/propostas": ["/api/proposals?", "/api/users"],

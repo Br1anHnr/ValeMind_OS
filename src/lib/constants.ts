@@ -4,12 +4,18 @@ import type {
   ContractIpMode,
   ContractTemplateType,
   CredentialType,
+  ExpenseType,
   FinancialEntryType,
   FinancialStatus,
   LeadStage,
   MeetingType,
   ProjectStatus,
   ProposalStatus,
+  RoutineFrequency,
+  StrategicGoalCategory,
+  StrategicGoalPeriod,
+  StrategicGoalStatus,
+  TaskCategory,
   TaskPriority,
   TaskStatus,
 } from "@/db/schema";
@@ -489,4 +495,211 @@ export const CONTRACT_IP_MODES: {
     value: "licenca_mensal",
     label: "Licença de uso vinculada à manutenção da mensalidade (SaaS)",
   },
+];
+
+export const TASK_CATEGORIES: {
+  value: TaskCategory;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "comercial",
+    label: "Comercial",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  {
+    value: "desenvolvimento",
+    label: "Desenvolvimento & Operação",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  {
+    value: "financeiro",
+    label: "Financeiro",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  {
+    value: "estrategia",
+    label: "Estratégia & Marketing",
+    badgeClass: "bg-violet-50 text-violet-700 border-violet-200",
+  },
+  {
+    value: "operacional",
+    label: "Operacional",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+];
+
+export const TASK_CATEGORY_MAP = Object.fromEntries(
+  TASK_CATEGORIES.map((c) => [c.value, c])
+) as Record<TaskCategory, (typeof TASK_CATEGORIES)[number]>;
+
+export const STRATEGIC_GOAL_PERIODS: {
+  value: StrategicGoalPeriod;
+  label: string;
+}[] = [
+  { value: "anual", label: "Anual" },
+  { value: "trimestral", label: "Trimestral" },
+  { value: "mensal", label: "Mensal" },
+];
+
+export const STRATEGIC_GOAL_CATEGORIES: {
+  value: StrategicGoalCategory;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "financeiro",
+    label: "Financeiro",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  {
+    value: "comercial",
+    label: "Comercial",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  {
+    value: "produto",
+    label: "Produto & Portfólio",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  {
+    value: "operacional",
+    label: "Operação & Entrega",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
+  },
+  {
+    value: "marketing",
+    label: "Estratégia & Marketing",
+    badgeClass: "bg-violet-50 text-violet-700 border-violet-200",
+  },
+];
+
+export const STRATEGIC_GOAL_CATEGORY_MAP = Object.fromEntries(
+  STRATEGIC_GOAL_CATEGORIES.map((c) => [c.value, c])
+) as Record<StrategicGoalCategory, (typeof STRATEGIC_GOAL_CATEGORIES)[number]>;
+
+export const STRATEGIC_GOAL_STATUSES: {
+  value: StrategicGoalStatus;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "nao_iniciada",
+    label: "Não iniciada",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+  {
+    value: "em_andamento",
+    label: "Em andamento",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+  },
+  {
+    value: "em_risco",
+    label: "Em atenção",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  {
+    value: "concluida",
+    label: "Concluída",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+];
+
+export const STRATEGIC_GOAL_STATUS_MAP = Object.fromEntries(
+  STRATEGIC_GOAL_STATUSES.map((s) => [s.value, s])
+) as Record<StrategicGoalStatus, (typeof STRATEGIC_GOAL_STATUSES)[number]>;
+
+export const EXPENSE_TYPES: {
+  value: ExpenseType;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "fixo",
+    label: "Custo Fixo",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+  {
+    value: "projeto",
+    label: "Custo por Projeto",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  {
+    value: "variavel",
+    label: "Despesa Variável",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  {
+    value: "imposto",
+    label: "Imposto / Provisão",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
+  },
+  {
+    value: "reserva",
+    label: "Aporte Reserva Financeira",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+];
+
+export const EXPENSE_TYPE_MAP = Object.fromEntries(
+  EXPENSE_TYPES.map((e) => [e.value, e])
+) as Record<ExpenseType, (typeof EXPENSE_TYPES)[number]>;
+
+export const EXPENSE_CATEGORIES = [
+  "Infraestrutura / Cloud",
+  "Ferramentas & SaaS",
+  "Domínios & Hospedagem",
+  "API / IA / WhatsApp",
+  "Impostos MEI / Tributos",
+  "Reserva Empresarial",
+  "Marketing & Prospecção",
+  "Serviços Terceirizados",
+  "Outros",
+];
+
+export const PRIORITY_SEGMENTS_DEFAULT = [
+  "Supermercados",
+  "Farmácias",
+  "Cosméticos",
+  "Lojas de acessórios",
+  "Pet shops",
+  "Distribuidoras",
+  "Comércio regional",
+];
+
+export const PRIORITY_REGIONS_DEFAULT = [
+  "Guaratinguetá",
+  "Aparecida",
+  "Lorena",
+  "Pindamonhangaba",
+  "Taubaté",
+  "São José dos Campos",
+];
+
+export const INTERACTION_CHANNELS = [
+  "WhatsApp",
+  "Reunião",
+  "Ligação",
+  "E-mail",
+  "Instagram",
+  "Presencial",
+  "Proposta",
+];
+
+export const ROUTINE_FREQUENCIES: {
+  value: RoutineFrequency;
+  label: string;
+}[] = [
+  { value: "semanal", label: "Semanal" },
+  { value: "mensal", label: "Mensal" },
+];
+
+export const WEEKDAYS_PT: { value: number; label: string; short: string }[] = [
+  { value: 1, label: "Segunda-feira", short: "Seg" },
+  { value: 2, label: "Terça-feira", short: "Ter" },
+  { value: 3, label: "Quarta-feira", short: "Qua" },
+  { value: 4, label: "Quinta-feira", short: "Qui" },
+  { value: 5, label: "Sexta-feira", short: "Sex" },
+  { value: 6, label: "Sábado", short: "Sáb" },
+  { value: 0, label: "Domingo", short: "Dom" },
 ];

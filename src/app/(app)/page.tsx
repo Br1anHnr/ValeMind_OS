@@ -10,6 +10,7 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
+  Compass,
   FolderKanban,
   KanbanSquare,
   Plus,
@@ -123,6 +124,17 @@ interface DashboardData {
       ownerName: string | null;
       projectId: string | null;
       projectName: string | null;
+    }[];
+  };
+  strategic2027?: {
+    year: number;
+    annualGoals: {
+      id: string;
+      title: string;
+      unit: string;
+      realizedValue: number;
+      targetValue: number;
+      progressPct: number;
     }[];
   };
   recentActivities: {
@@ -267,6 +279,61 @@ export default function DashboardPage() {
         </div>
       ) : (
         <>
+          {/* Resumo compacto das Metas Anuais 2027 */}
+          {data.strategic2027 && data.strategic2027.annualGoals.length > 0 ? (
+            <section className="rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 via-white to-emerald-50/40 p-4 shadow-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Compass className="h-4 w-4 text-indigo-600" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+                    Metas Anuais {data.strategic2027.year}
+                  </h2>
+                </div>
+                <Link
+                  href="/planejamento"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  Abrir Planejamento Estratégico{" "}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                {data.strategic2027.annualGoals.map((g) => {
+                  const fmt = (v: number) =>
+                    g.unit === "BRL"
+                      ? formatCurrency(v)
+                      : g.unit === "meses"
+                        ? `${v.toFixed(1).replace(".0", "")}m`
+                        : `${Number.isInteger(v) ? v : v.toFixed(1)}`;
+                  return (
+                    <div
+                      key={g.id}
+                      className="rounded-xl border border-slate-200/80 bg-white/90 p-3"
+                    >
+                      <p className="truncate text-[11px] font-medium text-slate-500">
+                        {g.title}
+                      </p>
+                      <div className="mt-1 flex items-baseline justify-between gap-1">
+                        <span className="text-sm font-bold text-slate-900">
+                          {fmt(g.realizedValue)}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          / {fmt(g.targetValue)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-indigo-600"
+                          style={{ width: `${Math.max(g.progressPct, 4)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
           {/* Bloco Comercial */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">

@@ -2,16 +2,27 @@
 
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
-import { TASK_PRIORITIES, TASK_STATUSES } from "@/lib/constants";
-import type { TaskPriority, TaskStatus } from "@/db/schema";
+import {
+  TASK_CATEGORIES,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+} from "@/lib/constants";
+import type { TaskCategory, TaskPriority, TaskStatus } from "@/db/schema";
 import type { SimpleUser } from "@/components/LeadFormModal";
 import type { SimpleClient } from "@/components/ProjectFormModal";
+import { fetchJsonCached, invalidateApiCache } from "@/lib/client-cache";
 
 export interface SimpleProject {
   id: string;
   name: string;
   clientId: string;
   clientCompany?: string;
+}
+
+export interface SimpleStrategicGoal {
+  id: string;
+  title: string;
+  periodType: string;
 }
 
 export interface TaskRecord {
@@ -23,6 +34,10 @@ export interface TaskRecord {
   clientCompany?: string | null;
   assigneeId: string | null;
   assigneeName?: string | null;
+  category?: TaskCategory;
+  strategicGoalId?: string | null;
+  strategicGoalTitle?: string | null;
+  routineId?: string | null;
   priority: TaskPriority;
   dueDate: string | null;
   status: TaskStatus;
@@ -58,12 +73,25 @@ export function TaskFormModal({
   const [projectId, setProjectId] = useState("");
   const [clientId, setClientId] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
+  const [category, setCategory] = useState<TaskCategory>("operacional");
+  const [strategicGoalId, setStrategicGoalId] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("media");
   const [dueDate, setDueDate] = useState("");
   const [status, setStatus] = useState<TaskStatus>("a_fazer");
   const [description, setDescription] = useState("");
+  const [goals, setGoals] = useState<SimpleStrategicGoal[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetchJsonCached<{ goals: SimpleStrategicGoal[] }>(
+      "/api/strategic?year=2027",
+      { maxAgeMs: 60_000 }
+    )
+      .then((d) => setGoals(d.goals ?? []))
+      .catch(() => null);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -73,6 +101,8 @@ export function TaskFormModal({
       setProjectId(initialTask.projectId ?? "");
       setClientId(initialTask.clientId ?? "");
       setAssigneeId(initialTask.assigneeId ?? "");
+      setCategory(initialTask.category ?? "operacional");
+      setStrategicGoalId(initialTask.strategicGoalId ?? "");
       setPriority(initialTask.priority);
       setDueDate(initialTask.dueDate?.slice(0, 10) ?? "");
       setStatus(initialTask.status);
@@ -81,13 +111,15 @@ export function TaskFormModal({
       setTitle("");
       setProjectId(defaultProjectId ?? "");
       setClientId(defaultClientId ?? "");
-      setAssigneeId(users[0]?.id ?? "");
+      setAssigneeId("");
+      setCategory("operacional");
+      setStrategicGoalId("");
       setPriority("media");
       setDueDate("");
       setStatus("a_fazer");
       setDescription("");
     }
-  }, [open, initialTask, defaultProjectId, defaultClientId, users]);
+  }, [open, initialTask, defaultProjectId, defaultClientId]);
 
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);
@@ -114,6 +146,8 @@ export function TaskFormModal({
           projectId: projectId || null,
           clientId: clientId || null,
           assigneeId: assigneeId || null,
+          category,
+          strategicGoalId: strategicGoalId || null,
           priority,
           dueDate: dueDate || null,
           status,
@@ -127,6 +161,9 @@ export function TaskFormModal({
         return;
       }
 
+      invalidateApiCache("/api/tasks");
+      invalidateApiCache("/api/strategic");
+      invalidateApiCache("/api/dashboard");
       onSaved();
       onClose();
     } catch {
@@ -141,7 +178,7 @@ export function TaskFormModal({
       open={open}
       onClose={onClose}
       title={isEditing ? "Editar Tarefa" : "Nova Tarefa"}
-      description="Controle simples para tarefas internas ou vinculadas a projetos."
+      description="Organize entregas, rotinas e tarefas vinculadas ao planejamento 2027 ou projetos."
       size="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -161,12 +198,46 @@ export function TaskFormModal({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
+              Categoria
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as TaskCategory)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+            >
+              {TASK_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Meta / Trimestre Estratégico (opcional)
+            </label>
+            <select
+              value={strategicGoalId}
+              onChange={(e) => setStrategicGoalId(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Sem vínculo estratégico</option>
+              {goals.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
               Projeto (opcional)
             </label>
             <select
               value={projectId}
               onChange={(e) => handleProjectChange(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <option value="">Tarefa interna (sem projeto)</option>
               {projects.map((p) => (
@@ -184,7 +255,7 @@ export function TaskFormModal({
             <select
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <option value="">Sem cliente</option>
               {clients.map((c) => (
@@ -202,7 +273,7 @@ export function TaskFormModal({
             <select
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <option value="">Sem responsável</option>
               {users.map((u) => (
@@ -220,7 +291,7 @@ export function TaskFormModal({
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
 
@@ -231,7 +302,7 @@ export function TaskFormModal({
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value as TaskStatus)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               {TASK_STATUSES.map((s) => (
                 <option key={s.value} value={s.value}>
@@ -247,7 +318,7 @@ export function TaskFormModal({
             <select
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskPriority)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               {TASK_PRIORITIES.map((p) => (
                 <option key={p.value} value={p.value}>
@@ -267,7 +338,7 @@ export function TaskFormModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Detalhes, checklist ou critérios de entrega..."
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
           />
         </div>
 

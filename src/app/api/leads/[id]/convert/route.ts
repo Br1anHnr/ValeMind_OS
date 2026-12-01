@@ -69,29 +69,46 @@ export async function POST(
     const now = new Date();
 
     const result = await db.transaction(async (tx) => {
-      const [createdClient] = await tx
-        .insert(clients)
-        .values({
-          name: d.clientName,
-          company: d.clientCompany,
+      let targetClient: typeof clients.$inferSelect;
+      let reusedExistingClient = false;
+
+      if (d.existingClientId) {
+        const [found] = await tx
+          .select()
+          .from(clients)
+          .where(eq(clients.id, d.existingClientId))
+          .limit(1);
+        if (!found) {
+          throw new Error("Cliente existente selecionado não encontrado.");
+        }
+        targetClient = found;
+        reusedExistingClient = true;
+      } else {
+        const [createdClient] = await tx
+          .insert(clients)
+          .values({
+            name: d.clientName!,
+            company: d.clientCompany!,
+            email: lead.email,
+            phone: lead.phone,
+            website: lead.website,
+            instagram: lead.instagram,
+            ownerId,
+            status: d.clientStatus,
+            notes: lead.notes,
+          })
+          .returning();
+
+        await tx.insert(contacts).values({
+          clientId: createdClient.id,
+          name: lead.contactName,
+          role: "Contato Principal",
           email: lead.email,
           phone: lead.phone,
-          website: lead.website,
-          instagram: lead.instagram,
-          ownerId,
-          status: d.clientStatus,
-          notes: lead.notes,
-        })
-        .returning();
-
-      await tx.insert(contacts).values({
-        clientId: createdClient.id,
-        name: lead.contactName,
-        role: "Contato Principal",
-        email: lead.email,
-        phone: lead.phone,
-        isPrimary: true,
-      });
+          isPrimary: true,
+        });
+        targetClient = createdClient;
+      }
 
       let createdProject = null;
       if (d.createProject && d.projectName) {
@@ -99,16 +116,22 @@ export async function POST(
           .insert(projects)
           .values({
             name: d.projectName,
-            clientId: createdClient.id,
+            clientId: targetClient.id,
             description: d.projectDescription,
             ownerId,
+            portfolioCategoryId:
+              d.portfolioCategoryId ?? lead.portfolioCategoryId ?? null,
             status: d.projectStatus,
             startDate: d.startDate || null,
             dueDate: d.dueDate || null,
             nextDelivery: d.nextDelivery,
             soldValue:
-              parseNumericInput(d.soldValue) ?? lead.potentialValue ?? null,
-            monthlyFee: parseNumericInput(d.monthlyFee),
+              parseNumericInput(d.soldValue) ??
+              lead.potentialSetupValue ??
+              lead.potentialValue ??
+              null,
+            monthlyFee:
+              parseNumericInput(d.monthlyFee) ?? lead.potentialMonthlyFee ?? null,
           })
           .returning();
 
@@ -127,7 +150,10 @@ export async function POST(
         .update(leads)
         .set({
           stage: "fechado",
-          convertedClientId: createdClient.id,
+          convertedClientId: targetClient.id,
+          existingClientId: reusedExistingClient
+            ? targetClient.id
+            : lead.existingClientId,
           convertedAt: now,
           updatedAt: now,
         })
@@ -140,15 +166,21 @@ export async function POST(
           entityType: "lead",
           entityId: lead.id,
           action: "lead_converted",
-          description: `Lead "${lead.company}" convertido no cliente "${createdClient.company}"${createdProject ? ` e projeto "${createdProject.name}"` : ""}.`,
+          description: reusedExistingClient
+            ? `Oportunidade "${lead.company}" vinculada ao cliente existente "${targetClient.company}"${createdProject ? ` com o projeto "${createdProject.name}"` : ""}.`
+            : `Lead "${lead.company}" convertido no cliente "${targetClient.company}"${createdProject ? ` e projeto "${createdProject.name}"` : ""}.`,
         },
-        {
-          userId: authUser.id,
-          entityType: "client",
-          entityId: createdClient.id,
-          action: "client_created_from_lead",
-          description: `Cliente "${createdClient.company}" criado a partir da conversão do lead "${lead.company}".`,
-        },
+        ...(!reusedExistingClient
+          ? [
+              {
+                userId: authUser.id,
+                entityType: "client" as const,
+                entityId: targetClient.id,
+                action: "client_created_from_lead",
+                description: `Cliente "${targetClient.company}" criado a partir da conversão do lead "${lead.company}".`,
+              },
+            ]
+          : []),
         ...(createdProject
           ? [
               {
@@ -156,7 +188,7 @@ export async function POST(
                 entityType: "project" as const,
                 entityId: createdProject.id,
                 action: "project_created_from_lead",
-                description: `Projeto "${createdProject.name}" iniciado para o cliente "${createdClient.company}".`,
+                description: `Projeto "${createdProject.name}" iniciado para o cliente "${targetClient.company}".`,
               },
             ]
           : []),
@@ -164,8 +196,9 @@ export async function POST(
 
       return {
         lead: updatedLead,
-        client: createdClient,
+        client: targetClient,
         project: createdProject,
+        reusedExistingClient,
       };
     });
 

@@ -4,6 +4,8 @@ import { db } from "@/db";
 import {
   clients,
   projects,
+  strategicGoals,
+  taskCategoryEnum,
   taskPriorityEnum,
   tasks,
   taskStatusEnum,
@@ -13,6 +15,7 @@ import { requireApiUser } from "@/lib/auth";
 import { taskInputSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import { TASK_STATUS_MAP } from "@/lib/constants";
+import { syncRecurringTaskRoutines } from "@/lib/routines";
 import {
   parseJsonBody,
   validateEnumFilter,
@@ -32,14 +35,18 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
 
+  await syncRecurringTaskRoutines();
+
   const { searchParams } = new URL(request.url);
   const view = (searchParams.get("view") ?? "all").trim();
   const search = (searchParams.get("search") ?? "").trim();
   const status = (searchParams.get("status") ?? "").trim();
   const priority = (searchParams.get("priority") ?? "").trim();
+  const category = (searchParams.get("category") ?? "").trim();
   const projectId = (searchParams.get("projectId") ?? "").trim();
   const clientId = (searchParams.get("clientId") ?? "").trim();
   const assigneeId = (searchParams.get("assigneeId") ?? "").trim();
+  const strategicGoalId = (searchParams.get("strategicGoalId") ?? "").trim();
 
   const conditions = [];
 
@@ -92,6 +99,22 @@ export async function GET(request: Request) {
     conditions.push(eq(tasks.priority, priorityCheck.value));
   }
 
+  const categoryCheck = validateEnumFilter(
+    category,
+    taskCategoryEnum.enumValues,
+    "category"
+  );
+  if (!categoryCheck.ok) return categoryCheck.response;
+  if (categoryCheck.value) {
+    conditions.push(eq(tasks.category, categoryCheck.value));
+  }
+
+  const goalCheck = validateUuidFilter(strategicGoalId, "strategicGoalId");
+  if (!goalCheck.ok) return goalCheck.response;
+  if (goalCheck.value) {
+    conditions.push(eq(tasks.strategicGoalId, goalCheck.value));
+  }
+
   const projectCheck = validateUuidFilter(projectId, "projectId");
   if (!projectCheck.ok) return projectCheck.response;
   if (projectCheck.value) {
@@ -120,6 +143,10 @@ export async function GET(request: Request) {
       clientCompany: clients.company,
       assigneeId: tasks.assigneeId,
       assigneeName: users.name,
+      category: tasks.category,
+      strategicGoalId: tasks.strategicGoalId,
+      strategicGoalTitle: strategicGoals.title,
+      routineId: tasks.routineId,
       priority: tasks.priority,
       dueDate: tasks.dueDate,
       status: tasks.status,
@@ -132,6 +159,7 @@ export async function GET(request: Request) {
     .leftJoin(projects, eq(tasks.projectId, projects.id))
     .leftJoin(clients, eq(tasks.clientId, clients.id))
     .leftJoin(users, eq(tasks.assigneeId, users.id))
+    .leftJoin(strategicGoals, eq(tasks.strategicGoalId, strategicGoals.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(asc(tasks.dueDate), desc(tasks.updatedAt));
 
@@ -176,7 +204,9 @@ export async function POST(request: Request) {
         title: d.title,
         projectId: d.projectId ?? null,
         clientId: resolvedClientId,
-        assigneeId: d.assigneeId ?? authUser.id,
+        assigneeId: d.assigneeId ?? null,
+        category: d.category ?? "operacional",
+        strategicGoalId: d.strategicGoalId ?? null,
         priority: d.priority,
         dueDate: d.dueDate || null,
         status: d.status,

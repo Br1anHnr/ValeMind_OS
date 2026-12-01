@@ -2,14 +2,27 @@
 
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
-import { LEAD_SOURCES, LEAD_STAGES } from "@/lib/constants";
+import {
+  LEAD_SOURCES,
+  LEAD_STAGES,
+  PRIORITY_REGIONS_DEFAULT,
+  PRIORITY_SEGMENTS_DEFAULT,
+} from "@/lib/constants";
 import type { LeadStage } from "@/db/schema";
 import { toDateInputValue } from "@/lib/format";
+import { fetchJsonCached } from "@/lib/client-cache";
+import type { SimpleClient } from "@/components/ProjectFormModal";
 
 export interface SimpleUser {
   id: string;
   name: string;
   email: string;
+}
+
+export interface SimplePortfolioCategory {
+  id: string;
+  name: string;
+  priority2027?: boolean;
 }
 
 export interface LeadRecord {
@@ -21,13 +34,24 @@ export interface LeadRecord {
   website: string | null;
   instagram: string | null;
   source: string | null;
+  segment?: string | null;
+  region?: string | null;
   ownerId: string | null;
   ownerName: string | null;
+  portfolioCategoryId?: string | null;
+  portfolioCategoryName?: string | null;
+  existingClientId?: string | null;
+  existingClientCompany?: string | null;
   stage: LeadStage;
   lastContactAt: string | null;
   nextAction: string | null;
   nextFollowUpAt: string | null;
   potentialValue: string | null;
+  potentialSetupValue?: string | null;
+  potentialMonthlyFee?: string | null;
+  probability?: number | null;
+  expectedCloseDate?: string | null;
+  expectedRecurringStartDate?: string | null;
   notes: string | null;
   convertedClientId: string | null;
   convertedClientCompany: string | null;
@@ -61,15 +85,44 @@ export function LeadFormModal({
   const [website, setWebsite] = useState("");
   const [instagram, setInstagram] = useState("");
   const [source, setSource] = useState("");
+  const [segment, setSegment] = useState("");
+  const [region, setRegion] = useState("");
   const [ownerId, setOwnerId] = useState("");
+  const [portfolioCategoryId, setPortfolioCategoryId] = useState("");
+  const [existingClientId, setExistingClientId] = useState("");
   const [stage, setStage] = useState<LeadStage>(defaultStage);
   const [lastContactAt, setLastContactAt] = useState("");
   const [nextAction, setNextAction] = useState("");
   const [nextFollowUpAt, setNextFollowUpAt] = useState("");
   const [potentialValue, setPotentialValue] = useState("");
+  const [potentialSetupValue, setPotentialSetupValue] = useState("");
+  const [potentialMonthlyFee, setPotentialMonthlyFee] = useState("");
+  const [probability, setProbability] = useState("");
+  const [expectedCloseDate, setExpectedCloseDate] = useState("");
+  const [expectedRecurringStartDate, setExpectedRecurringStartDate] =
+    useState("");
   const [notes, setNotes] = useState("");
+
+  const [clients, setClients] = useState<SimpleClient[]>([]);
+  const [portfolio, setPortfolio] = useState<SimplePortfolioCategory[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void Promise.all([
+      fetchJsonCached<{ clients: SimpleClient[] }>("/api/clients", {
+        maxAgeMs: 45_000,
+      }).catch(() => null),
+      fetchJsonCached<{ portfolio: SimplePortfolioCategory[] }>(
+        "/api/strategic/portfolio",
+        { maxAgeMs: 60_000 }
+      ).catch(() => null),
+    ]).then(([cData, pData]) => {
+      if (cData) setClients(cData.clients ?? []);
+      if (pData) setPortfolio(pData.portfolio ?? []);
+    });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,12 +135,27 @@ export function LeadFormModal({
       setWebsite(initialLead.website ?? "");
       setInstagram(initialLead.instagram ?? "");
       setSource(initialLead.source ?? "");
+      setSegment(initialLead.segment ?? "");
+      setRegion(initialLead.region ?? "");
       setOwnerId(initialLead.ownerId ?? "");
+      setPortfolioCategoryId(initialLead.portfolioCategoryId ?? "");
+      setExistingClientId(initialLead.existingClientId ?? "");
       setStage(initialLead.stage);
       setLastContactAt(toDateInputValue(initialLead.lastContactAt));
       setNextAction(initialLead.nextAction ?? "");
       setNextFollowUpAt(toDateInputValue(initialLead.nextFollowUpAt));
       setPotentialValue(initialLead.potentialValue ?? "");
+      setPotentialSetupValue(initialLead.potentialSetupValue ?? "");
+      setPotentialMonthlyFee(initialLead.potentialMonthlyFee ?? "");
+      setProbability(
+        initialLead.probability !== null && initialLead.probability !== undefined
+          ? String(initialLead.probability)
+          : ""
+      );
+      setExpectedCloseDate(initialLead.expectedCloseDate?.slice(0, 10) ?? "");
+      setExpectedRecurringStartDate(
+        initialLead.expectedRecurringStartDate?.slice(0, 10) ?? ""
+      );
       setNotes(initialLead.notes ?? "");
     } else {
       setCompany("");
@@ -97,12 +165,21 @@ export function LeadFormModal({
       setWebsite("");
       setInstagram("");
       setSource("");
+      setSegment("");
+      setRegion("");
       setOwnerId(users[0]?.id ?? "");
+      setPortfolioCategoryId("");
+      setExistingClientId("");
       setStage(defaultStage);
       setLastContactAt("");
       setNextAction("");
       setNextFollowUpAt("");
       setPotentialValue("");
+      setPotentialSetupValue("");
+      setPotentialMonthlyFee("");
+      setProbability("30");
+      setExpectedCloseDate("");
+      setExpectedRecurringStartDate("");
       setNotes("");
     }
   }, [open, initialLead, defaultStage, users]);
@@ -127,12 +204,21 @@ export function LeadFormModal({
           website,
           instagram,
           source,
+          segment,
+          region,
           ownerId: ownerId || null,
+          portfolioCategoryId: portfolioCategoryId || null,
+          existingClientId: existingClientId || null,
           stage,
           lastContactAt: lastContactAt || null,
           nextAction,
           nextFollowUpAt: nextFollowUpAt || null,
           potentialValue: potentialValue || null,
+          potentialSetupValue: potentialSetupValue || null,
+          potentialMonthlyFee: potentialMonthlyFee || null,
+          probability: probability !== "" ? Number(probability) : null,
+          expectedCloseDate: expectedCloseDate || null,
+          expectedRecurringStartDate: expectedRecurringStartDate || null,
           notes,
         }),
       });
@@ -156,22 +242,22 @@ export function LeadFormModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={isEditing ? "Editar Lead" : "Novo Lead"}
-      description="Registre as informações comerciais para acompanhamento no funil."
+      title={isEditing ? "Editar Lead / Oportunidade" : "Novo Lead / Oportunidade"}
+      description="Registre contato, implantação × mensalidade, probabilidade e previsão comercial."
       size="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Empresa *
+              Empresa / Oportunidade *
             </label>
             <input
               required
               value={company}
               onChange={(e) => setCompany(e.target.value)}
-              placeholder="Ex.: Real Mercado"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              placeholder="Ex.: Real Mercado Chat-Bot"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
           </div>
           <div>
@@ -183,8 +269,79 @@ export function LeadFormModal({
               value={contactName}
               onChange={(e) => setContactName(e.target.value)}
               placeholder="Ex.: João Silva"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Cliente já cadastrado (opcional — evita duplicação)
+            </label>
+            <select
+              value={existingClientId}
+              onChange={(e) => setExistingClientId(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Novo cliente (ainda não cadastrado)</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.company}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Linha de Portfólio
+            </label>
+            <select
+              value={portfolioCategoryId}
+              onChange={(e) => setPortfolioCategoryId(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Selecionar linha ValeMind</option>
+              {portfolio.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.priority2027 ? " (Prioridade 2027)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Segmento
+            </label>
+            <input
+              list="valemind-segments-list"
+              value={segment}
+              onChange={(e) => setSegment(e.target.value)}
+              placeholder="Ex.: Supermercados, Farmácias..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <datalist id="valemind-segments-list">
+              {PRIORITY_SEGMENTS_DEFAULT.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Cidade / Região
+            </label>
+            <input
+              list="valemind-regions-list"
+              value={region}
+              onChange={(e) => setRegion(e.target.value)}
+              placeholder="Ex.: Guaratinguetá, Lorena, Taubaté..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+            <datalist id="valemind-regions-list">
+              {PRIORITY_REGIONS_DEFAULT.map((r) => (
+                <option key={r} value={r} />
+              ))}
+            </datalist>
           </div>
 
           <div>
@@ -194,8 +351,8 @@ export function LeadFormModal({
             <input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="(11) 99999-9999"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              placeholder="(12) 99999-9999"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
           <div>
@@ -207,30 +364,7 @@ export function LeadFormModal({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="contato@empresa.com.br"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Site
-            </label>
-            <input
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="https://empresa.com.br"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Instagram
-            </label>
-            <input
-              value={instagram}
-              onChange={(e) => setInstagram(e.target.value)}
-              placeholder="@empresa"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
 
@@ -241,7 +375,7 @@ export function LeadFormModal({
             <select
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <option value="">Selecionar origem</option>
               {LEAD_SOURCES.map((src) => (
@@ -258,7 +392,7 @@ export function LeadFormModal({
             <select
               value={ownerId}
               onChange={(e) => setOwnerId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <option value="">Sem responsável</option>
               {users.map((u) => (
@@ -276,7 +410,7 @@ export function LeadFormModal({
             <select
               value={stage}
               onChange={(e) => setStage(e.target.value as LeadStage)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               {LEAD_STAGES.map((st) => (
                 <option key={st.value} value={st.value}>
@@ -287,18 +421,125 @@ export function LeadFormModal({
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Valor potencial (R$)
+              Probabilidade de fechamento (%)
             </label>
             <input
-              type="text"
-              inputMode="decimal"
-              value={potentialValue}
-              onChange={(e) => setPotentialValue(e.target.value)}
-              placeholder="5000.00"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              type="number"
+              min={0}
+              max={100}
+              value={probability}
+              onChange={(e) => setProbability(e.target.value)}
+              placeholder="Ex.: 60"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
+        </div>
 
+        {/* Bloco Financeiro da Oportunidade */}
+        <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3.5">
+          <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-indigo-800">
+            Previsão Comercial & Valores Potenciais
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Implantação / Setup (R$)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={potentialSetupValue}
+                onChange={(e) => setPotentialSetupValue(e.target.value)}
+                placeholder="3500.00"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Mensalidade potencial (R$)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={potentialMonthlyFee}
+                onChange={(e) => setPotentialMonthlyFee(e.target.value)}
+                placeholder="550.00"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Potencial total cadastrado (R$)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={potentialValue}
+                onChange={(e) => setPotentialValue(e.target.value)}
+                placeholder="10100.00"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Previsão de fechamento
+              </label>
+              <input
+                type="date"
+                value={expectedCloseDate}
+                onChange={(e) => setExpectedCloseDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Início previsto da mensalidade
+              </label>
+              <input
+                type="date"
+                value={expectedRecurringStartDate}
+                onChange={(e) => setExpectedRecurringStartDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Próximo follow-up
+              </label>
+              <input
+                type="date"
+                value={nextFollowUpAt}
+                onChange={(e) => setNextFollowUpAt(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Site
+            </label>
+            <input
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="https://empresa.com.br"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Instagram
+            </label>
+            <input
+              value={instagram}
+              onChange={(e) => setInstagram(e.target.value)}
+              placeholder="@empresa"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+          </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
               Último contato
@@ -307,32 +548,20 @@ export function LeadFormModal({
               type="date"
               value={lastContactAt}
               onChange={(e) => setLastContactAt(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Data do próximo follow-up
+              Próxima ação
             </label>
             <input
-              type="date"
-              value={nextFollowUpAt}
-              onChange={(e) => setNextFollowUpAt(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              value={nextAction}
+              onChange={(e) => setNextAction(e.target.value)}
+              placeholder="Ex.: Enviar proposta comercial revisada"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
-            Próxima ação
-          </label>
-          <input
-            value={nextAction}
-            onChange={(e) => setNextAction(e.target.value)}
-            placeholder="Ex.: Enviar proposta comercial revisada"
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
-          />
         </div>
 
         <div>
@@ -340,11 +569,11 @@ export function LeadFormModal({
             Observações
           </label>
           <textarea
-            rows={3}
+            rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Contexto comercial, dores identificadas, escopo discutido..."
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
           />
         </div>
 

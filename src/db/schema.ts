@@ -20,6 +20,40 @@ export type ImportantLink = {
   url: string;
 };
 
+export type MrrMilestone = {
+  month: string; // YYYY-MM
+  label: string;
+  projected: number;
+  target: number;
+};
+
+export type SimulatorLeadAssumption = {
+  included: boolean;
+  setupValue: number;
+  monthlyFee: number;
+  closeMonth: string; // YYYY-MM
+  recurringStartMonth: string; // YYYY-MM
+};
+
+export type SimulatorDefaults = {
+  extraNewClients: number;
+  avgSetupTicket: number;
+  avgMonthlyFee: number;
+  monthlyFixedCosts: number;
+  taxRatePct: number;
+  reserveTargetMonths: number;
+  newClientStartMonth: string; // YYYY-MM
+  selectedLeadAssumptions: Record<string, SimulatorLeadAssumption>;
+};
+
+export type CommercialTargets = {
+  monthlyProspects: number;
+  monthlyConversations: number;
+  monthlyMeetings: number;
+  monthlyProposals: number;
+  monthlyWins: number;
+};
+
 export const userRoleEnum = pgEnum("user_role", ["founder", "member"]);
 
 export const leadStageEnum = pgEnum("lead_stage", [
@@ -132,6 +166,48 @@ export const taskPriorityEnum = pgEnum("task_priority", [
   "urgente",
 ]);
 
+export const taskCategoryEnum = pgEnum("task_category", [
+  "comercial",
+  "desenvolvimento",
+  "financeiro",
+  "estrategia",
+  "operacional",
+]);
+
+export const strategicGoalPeriodEnum = pgEnum("strategic_goal_period", [
+  "anual",
+  "trimestral",
+  "mensal",
+]);
+
+export const strategicGoalCategoryEnum = pgEnum("strategic_goal_category", [
+  "financeiro",
+  "comercial",
+  "produto",
+  "operacional",
+  "marketing",
+]);
+
+export const strategicGoalStatusEnum = pgEnum("strategic_goal_status", [
+  "nao_iniciada",
+  "em_andamento",
+  "em_risco",
+  "concluida",
+]);
+
+export const expenseTypeEnum = pgEnum("expense_type", [
+  "fixo",
+  "projeto",
+  "variavel",
+  "imposto",
+  "reserva",
+]);
+
+export const routineFrequencyEnum = pgEnum("routine_frequency", [
+  "semanal",
+  "mensal",
+]);
+
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
@@ -188,6 +264,78 @@ export const clients = pgTable(
   ]
 );
 
+export const strategicPortfolio = pgTable(
+  "strategic_portfolio",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description"),
+    priority2027: boolean("priority_2027").notNull().default(false),
+    reusableProduct: boolean("reusable_product").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  }
+);
+
+export const strategicGoals = pgTable(
+  "strategic_goals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    code: text("code").unique(),
+    title: text("title").notNull(),
+    description: text("description"),
+    year: integer("year").notNull().default(2027),
+    periodType: strategicGoalPeriodEnum("period_type").notNull().default("anual"),
+    quarter: integer("quarter"),
+    month: integer("month"),
+    category: strategicGoalCategoryEnum("category").notNull().default("operacional"),
+    metricKey: text("metric_key"),
+    unit: text("unit").notNull().default("un"),
+    targetValue: numeric("target_value", { precision: 12, scale: 2 })
+      .notNull()
+      .default("0"),
+    currentValue: numeric("current_value", { precision: 12, scale: 2 })
+      .notNull()
+      .default("0"),
+    status: strategicGoalStatusEnum("status").notNull().default("em_andamento"),
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("strategic_goals_year_period_idx").on(table.year, table.periodType),
+    index("strategic_goals_quarter_idx").on(table.quarter),
+  ]
+);
+
+export const strategicPlanningConfig = pgTable("strategic_planning_config", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  year: integer("year").notNull().unique().default(2027),
+  mrrMilestones: jsonb("mrr_milestones")
+    .$type<MrrMilestone[]>()
+    .notNull()
+    .default([]),
+  simulatorDefaults: jsonb("simulator_defaults")
+    .$type<SimulatorDefaults>()
+    .notNull(),
+  commercialTargets: jsonb("commercial_targets")
+    .$type<CommercialTargets>()
+    .notNull(),
+  prioritySegments: jsonb("priority_segments")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  priorityRegions: jsonb("priority_regions")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const leads = pgTable(
   "leads",
   {
@@ -199,12 +347,26 @@ export const leads = pgTable(
     website: text("website"),
     instagram: text("instagram"),
     source: text("source"),
+    segment: text("segment"),
+    region: text("region"),
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
+    portfolioCategoryId: uuid("portfolio_category_id").references(
+      () => strategicPortfolio.id,
+      { onDelete: "set null" }
+    ),
+    existingClientId: uuid("existing_client_id").references(() => clients.id, {
+      onDelete: "set null",
+    }),
     stage: leadStageEnum("stage").notNull().default("identificado"),
     lastContactAt: timestamp("last_contact_at", { withTimezone: true }),
     nextAction: text("next_action"),
     nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
     potentialValue: numeric("potential_value", { precision: 12, scale: 2 }),
+    potentialSetupValue: numeric("potential_setup_value", { precision: 12, scale: 2 }),
+    potentialMonthlyFee: numeric("potential_monthly_fee", { precision: 12, scale: 2 }),
+    probability: integer("probability"),
+    expectedCloseDate: date("expected_close_date"),
+    expectedRecurringStartDate: date("expected_recurring_start_date"),
     notes: text("notes"),
     convertedClientId: uuid("converted_client_id").references(() => clients.id, {
       onDelete: "set null",
@@ -217,6 +379,30 @@ export const leads = pgTable(
     index("leads_stage_idx").on(table.stage),
     index("leads_owner_id_idx").on(table.ownerId),
     index("leads_converted_client_id_idx").on(table.convertedClientId),
+    index("leads_existing_client_id_idx").on(table.existingClientId),
+    index("leads_portfolio_category_id_idx").on(table.portfolioCategoryId),
+  ]
+);
+
+export const leadInteractions = pgTable(
+  "lead_interactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    channel: text("channel").notNull().default("WhatsApp"),
+    summary: text("summary").notNull(),
+    nextStep: text("next_step"),
+    interactionDate: timestamp("interaction_date", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("lead_interactions_lead_id_idx").on(table.leadId),
+    index("lead_interactions_date_idx").on(table.interactionDate),
   ]
 );
 
@@ -248,6 +434,10 @@ export const projects = pgTable(
       .references(() => clients.id, { onDelete: "cascade" }),
     description: text("description"),
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
+    portfolioCategoryId: uuid("portfolio_category_id").references(
+      () => strategicPortfolio.id,
+      { onDelete: "set null" }
+    ),
     status: projectStatusEnum("status").notNull().default("planejamento"),
     startDate: date("start_date"),
     dueDate: date("due_date"),
@@ -330,6 +520,31 @@ export const proposals = pgTable(
   ]
 );
 
+export const recurringTaskRoutines = pgTable(
+  "recurring_task_routines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    code: text("code").unique(),
+    title: text("title").notNull(),
+    description: text("description"),
+    category: taskCategoryEnum("category").notNull().default("operacional"),
+    priority: taskPriorityEnum("priority").notNull().default("media"),
+    frequency: routineFrequencyEnum("frequency").notNull().default("semanal"),
+    dayOfWeek: integer("day_of_week"),
+    dayOfMonth: integer("day_of_month"),
+    assigneeId: uuid("assignee_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    strategicGoalId: uuid("strategic_goal_id").references(
+      () => strategicGoals.id,
+      { onDelete: "set null" }
+    ),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  }
+);
+
 export const tasks = pgTable(
   "tasks",
   {
@@ -344,6 +559,15 @@ export const tasks = pgTable(
     assigneeId: uuid("assignee_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    category: taskCategoryEnum("category").notNull().default("operacional"),
+    strategicGoalId: uuid("strategic_goal_id").references(
+      () => strategicGoals.id,
+      { onDelete: "set null" }
+    ),
+    routineId: uuid("routine_id").references(() => recurringTaskRoutines.id, {
+      onDelete: "set null",
+    }),
+    occurrenceKey: text("occurrence_key").unique(),
     priority: taskPriorityEnum("priority").notNull().default("media"),
     dueDate: date("due_date"),
     status: taskStatusEnum("status").notNull().default("a_fazer"),
@@ -358,6 +582,8 @@ export const tasks = pgTable(
     index("tasks_assignee_id_idx").on(table.assigneeId),
     index("tasks_status_idx").on(table.status),
     index("tasks_due_date_idx").on(table.dueDate),
+    index("tasks_category_idx").on(table.category),
+    index("tasks_strategic_goal_id_idx").on(table.strategicGoalId),
   ]
 );
 
@@ -424,6 +650,33 @@ export const financialEntries = pgTable(
       table.recurringPaymentId,
       table.referenceMonth
     ),
+  ]
+);
+
+export const financialExpenses = pgTable(
+  "financial_expenses",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    description: text("description").notNull(),
+    expenseType: expenseTypeEnum("expense_type").notNull().default("fixo"),
+    category: text("category"),
+    projectId: uuid("project_id").references(() => projects.id, {
+      onDelete: "set null",
+    }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    dueDate: date("due_date").notNull(),
+    paidAt: date("paid_at"),
+    status: financialStatusEnum("status").notNull().default("pendente"),
+    recurring: boolean("recurring").notNull().default(false),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("financial_expenses_type_idx").on(table.expenseType),
+    index("financial_expenses_project_id_idx").on(table.projectId),
+    index("financial_expenses_due_date_idx").on(table.dueDate),
+    index("financial_expenses_status_idx").on(table.status),
   ]
 );
 
@@ -677,3 +930,15 @@ export type ContractDocStatus = (typeof contractDocStatusEnum.enumValues)[number
 export type ContractTemplateType = (typeof contractTemplateTypeEnum.enumValues)[number];
 export type ContractIpMode = (typeof contractIpModeEnum.enumValues)[number];
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
+export type TaskCategory = (typeof taskCategoryEnum.enumValues)[number];
+export type StrategicGoalPeriod = (typeof strategicGoalPeriodEnum.enumValues)[number];
+export type StrategicGoalCategory = (typeof strategicGoalCategoryEnum.enumValues)[number];
+export type StrategicGoalStatus = (typeof strategicGoalStatusEnum.enumValues)[number];
+export type ExpenseType = (typeof expenseTypeEnum.enumValues)[number];
+export type RoutineFrequency = (typeof routineFrequencyEnum.enumValues)[number];
+export type StrategicPortfolioItem = typeof strategicPortfolio.$inferSelect;
+export type StrategicGoal = typeof strategicGoals.$inferSelect;
+export type StrategicPlanningConfig = typeof strategicPlanningConfig.$inferSelect;
+export type FinancialExpense = typeof financialExpenses.$inferSelect;
+export type RecurringTaskRoutine = typeof recurringTaskRoutines.$inferSelect;
+export type LeadInteraction = typeof leadInteractions.$inferSelect;

@@ -7,16 +7,24 @@ import {
   Calendar,
   ExternalLink,
   KanbanSquare,
+  MessageSquarePlus,
   Pencil,
   Plus,
   Search,
   Target,
   Trash2,
 } from "lucide-react";
-import { LEAD_SOURCES, LEAD_STAGES, LEAD_STAGE_MAP } from "@/lib/constants";
+import {
+  INTERACTION_CHANNELS,
+  LEAD_SOURCES,
+  LEAD_STAGE_MAP,
+  LEAD_STAGE_ORDER,
+  LEAD_STAGES,
+} from "@/lib/constants";
 import type { LeadStage } from "@/db/schema";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
+import { Modal } from "@/components/Modal";
 import {
   LeadFormModal,
   type LeadRecord,
@@ -38,6 +46,74 @@ export default function LeadsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<LeadRecord | null>(null);
   const [convertingLead, setConvertingLead] = useState<LeadRecord | null>(null);
+
+  // Histórico de interações por lead
+  const [interactionLead, setInteractionLead] = useState<LeadRecord | null>(
+    null
+  );
+  const [interactions, setInteractions] = useState<
+    {
+      id: string;
+      channel: string;
+      summary: string;
+      nextStep: string | null;
+      interactionDate: string;
+      userName: string | null;
+    }[]
+  >([]);
+  const [loadingInteractions, setLoadingInteractions] = useState(false);
+  const [intChannel, setIntChannel] = useState("WhatsApp");
+  const [intSummary, setIntSummary] = useState("");
+  const [intNextStep, setIntNextStep] = useState("");
+  const [savingInteraction, setSavingInteraction] = useState(false);
+
+  async function openInteractions(lead: LeadRecord) {
+    setInteractionLead(lead);
+    setIntChannel("WhatsApp");
+    setIntSummary("");
+    setIntNextStep("");
+    setLoadingInteractions(true);
+    try {
+      const res = await fetch(`/api/leads/${lead.id}/interactions`);
+      if (res.ok) {
+        const json = await res.json();
+        setInteractions(json.interactions ?? []);
+      }
+    } finally {
+      setLoadingInteractions(false);
+    }
+  }
+
+  async function handleAddInteraction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!interactionLead || !intSummary.trim()) return;
+    setSavingInteraction(true);
+    try {
+      const res = await fetch(`/api/leads/${interactionLead.id}/interactions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: intChannel,
+          summary: intSummary.trim(),
+          nextStep: intNextStep.trim() || null,
+        }),
+      });
+      if (res.ok) {
+        setIntSummary("");
+        setIntNextStep("");
+        invalidateApiCache("/api/leads");
+        const listRes = await fetch(
+          `/api/leads/${interactionLead.id}/interactions`
+        );
+        if (listRes.ok) {
+          setInteractions((await listRes.json()).interactions ?? []);
+        }
+        loadData();
+      }
+    } finally {
+      setSavingInteraction(false);
+    }
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -125,6 +201,48 @@ export default function LeadsPage() {
     .filter((l) => l.stage !== "perdido")
     .reduce((acc, l) => acc + Number(l.potentialValue ?? 0), 0);
 
+  const weightedPotential = leads
+    .filter((l) => l.stage !== "perdido" && l.stage !== "fechado")
+    .reduce((acc, l) => {
+      const base = Number(l.potentialValue ?? l.potentialSetupValue ?? 0);
+      const prob = (l.probability ?? 50) / 100;
+      return acc + base * prob;
+    }, 0);
+
+  const currentYm = new Date().toISOString().slice(0, 7);
+  const monthLeads = leads.filter((l) => l.createdAt.slice(0, 7) === currentYm);
+  const commercialKpis = [
+    { label: "Prospectadas (mês)", actual: monthLeads.length, target: 40 },
+    {
+      label: "Conversas",
+      actual: monthLeads.filter(
+        (l) => LEAD_STAGE_ORDER[l.stage] >= LEAD_STAGE_ORDER.respondeu
+      ).length,
+      target: 12,
+    },
+    {
+      label: "Reuniões",
+      actual: monthLeads.filter(
+        (l) => LEAD_STAGE_ORDER[l.stage] >= LEAD_STAGE_ORDER.reuniao
+      ).length,
+      target: 4,
+    },
+    {
+      label: "Propostas",
+      actual: monthLeads.filter(
+        (l) => LEAD_STAGE_ORDER[l.stage] >= LEAD_STAGE_ORDER.proposta
+      ).length,
+      target: 2,
+    },
+    {
+      label: "Fechamentos",
+      actual: leads.filter(
+        (l) => l.stage === "fechado" && l.convertedAt?.slice(0, 7) === currentYm
+      ).length,
+      target: 1,
+    },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -156,6 +274,46 @@ export default function LeadsPage() {
             <Plus className="h-4 w-4" />
             Novo Lead
           </button>
+        </div>
+      </div>
+
+      {/* Indicadores Comerciais Mensais vs Metas 2027 */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {commercialKpis.map((k) => {
+          const pct = Math.min(100, Math.round((k.actual / k.target) * 100));
+          return (
+            <div
+              key={k.label}
+              className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
+            >
+              <p className="text-[11px] font-medium text-slate-500">{k.label}</p>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-lg font-bold text-slate-900">
+                  {k.actual}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Meta: {k.target}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-indigo-600"
+                  style={{ width: `${Math.max(pct, 4)}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 shadow-xs">
+          <p className="text-[11px] font-medium text-emerald-800">
+            Pipeline Ponderado
+          </p>
+          <p className="mt-1 text-base font-bold text-emerald-900">
+            {formatCurrency(weightedPotential)}
+          </p>
+          <p className="mt-1 text-[11px] text-emerald-700">
+            Bruto: {formatCurrency(totalPotential)}
+          </p>
         </div>
       </div>
 
@@ -281,16 +439,37 @@ export default function LeadsPage() {
                       className="transition hover:bg-slate-50/70"
                     >
                       <td className="px-4 py-3.5 align-top">
-                        <div className="font-semibold text-slate-900">
-                          {lead.company}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">
+                            {lead.company}
+                          </span>
+                          {lead.existingClientCompany ? (
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              Cliente: {lead.existingClientCompany}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="text-xs text-slate-500">
                           {lead.contactName}
                           {lead.phone ? ` · ${lead.phone}` : ""}
                         </div>
-                        {lead.email ? (
-                          <div className="text-xs text-slate-400">
-                            {lead.email}
+                        {lead.segment || lead.region || lead.portfolioCategoryName ? (
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                            {lead.portfolioCategoryName ? (
+                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                                {lead.portfolioCategoryName}
+                              </span>
+                            ) : null}
+                            {lead.segment ? (
+                              <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                                {lead.segment}
+                              </span>
+                            ) : null}
+                            {lead.region ? (
+                              <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-sky-800">
+                                {lead.region}
+                              </span>
+                            ) : null}
                           </div>
                         ) : null}
                       </td>
@@ -325,10 +504,34 @@ export default function LeadsPage() {
                           </Link>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3.5 align-top font-medium text-slate-900">
-                        {lead.potentialValue
-                          ? formatCurrency(lead.potentialValue)
-                          : "—"}
+                      <td className="px-4 py-3.5 align-top">
+                        <div className="font-semibold text-slate-900">
+                          {lead.potentialValue
+                            ? formatCurrency(lead.potentialValue)
+                            : "—"}
+                        </div>
+                        {lead.potentialSetupValue || lead.potentialMonthlyFee ? (
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {lead.potentialSetupValue
+                              ? `Setup ${formatCurrency(lead.potentialSetupValue)}`
+                              : ""}
+                            {lead.potentialSetupValue && lead.potentialMonthlyFee
+                              ? " · "
+                              : ""}
+                            {lead.potentialMonthlyFee
+                              ? `${formatCurrency(lead.potentialMonthlyFee)}/mês`
+                              : ""}
+                          </div>
+                        ) : null}
+                        {lead.probability !== null &&
+                        lead.probability !== undefined ? (
+                          <div className="mt-0.5 text-[11px] font-medium text-indigo-600">
+                            Prob.: {lead.probability}%
+                            {lead.expectedCloseDate
+                              ? ` · Prev.: ${formatDate(lead.expectedCloseDate)}`
+                              : ""}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3.5 align-top">
                         <div className="max-w-xs text-xs text-slate-700">
@@ -351,6 +554,15 @@ export default function LeadsPage() {
                       </td>
                       <td className="px-4 py-3.5 align-top text-right">
                         <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openInteractions(lead)}
+                            title="Histórico de interações e follow-ups"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-600" />
+                            Follow-up
+                          </button>
                           {!lead.convertedClientId ? (
                             <button
                               type="button"
@@ -407,6 +619,111 @@ export default function LeadsPage() {
         lead={convertingLead}
         users={users}
       />
+
+      {/* Modal Histórico de Interações & Follow-ups */}
+      <Modal
+        open={Boolean(interactionLead)}
+        onClose={() => setInteractionLead(null)}
+        title={`Histórico de Interações — ${interactionLead?.company ?? ""}`}
+        description="Registre contatos, retornos e próximos passos. O último contato do lead é atualizado automaticamente."
+        size="lg"
+      >
+        <div className="space-y-4">
+          <form
+            onSubmit={handleAddInteraction}
+            className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Canal
+                </label>
+                <select
+                  value={intChannel}
+                  onChange={(e) => setIntChannel(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {INTERACTION_CHANNELS.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Próximo passo (atualiza no lead)
+                </label>
+                <input
+                  value={intNextStep}
+                  onChange={(e) => setIntNextStep(e.target.value)}
+                  placeholder="Ex.: Reenviar proposta revisada sexta-feira"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Resumo da interação *
+              </label>
+              <textarea
+                required
+                rows={2}
+                value={intSummary}
+                onChange={(e) => setIntSummary(e.target.value)}
+                placeholder="O que foi conversado, objeções ou retorno do cliente..."
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingInteraction}
+                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+              >
+                {savingInteraction ? "Salvando..." : "Registrar interação"}
+              </button>
+            </div>
+          </form>
+
+          {loadingInteractions ? (
+            <p className="py-4 text-center text-xs text-slate-500">
+              Carregando histórico...
+            </p>
+          ) : interactions.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-400">
+              Nenhuma interação registrada ainda para este lead.
+            </p>
+          ) : (
+            <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+              {interactions.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                      {item.channel}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {formatDateTime(item.interactionDate)}
+                      {item.userName ? ` · ${item.userName}` : ""}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-slate-800">
+                    {item.summary}
+                  </p>
+                  {item.nextStep ? (
+                    <p className="mt-1 text-[11px] text-emerald-700">
+                      <strong>Próximo passo:</strong> {item.nextStep}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

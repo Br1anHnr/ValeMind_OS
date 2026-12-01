@@ -76,6 +76,10 @@ export async function PATCH(
         ...(d.projectId !== undefined ? { projectId: d.projectId } : {}),
         ...(resolvedClientId !== undefined ? { clientId: resolvedClientId } : {}),
         ...(d.assigneeId !== undefined ? { assigneeId: d.assigneeId } : {}),
+        ...(d.category !== undefined ? { category: d.category } : {}),
+        ...(d.strategicGoalId !== undefined
+          ? { strategicGoalId: d.strategicGoalId }
+          : {}),
         ...(d.priority !== undefined ? { priority: d.priority } : {}),
         ...(d.dueDate !== undefined ? { dueDate: d.dueDate || null } : {}),
         ...(d.status !== undefined ? { status: d.status } : {}),

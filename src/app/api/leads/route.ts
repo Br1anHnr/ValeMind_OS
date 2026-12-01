@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, ilike, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
-import { clients, leads, leadStageEnum, users } from "@/db/schema";
+import {
+  clients,
+  leads,
+  leadStageEnum,
+  strategicPortfolio,
+  users,
+} from "@/db/schema";
 import { requireApiUser } from "@/lib/auth";
 import { leadInputSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
@@ -30,6 +37,8 @@ export async function GET(request: Request) {
   const stage = (searchParams.get("stage") ?? "").trim();
   const ownerId = (searchParams.get("ownerId") ?? "").trim();
   const source = (searchParams.get("source") ?? "").trim();
+  const segment = (searchParams.get("segment") ?? "").trim();
+  const region = (searchParams.get("region") ?? "").trim();
 
   const conditions = [];
   if (search) {
@@ -40,7 +49,9 @@ export async function GET(request: Request) {
         ilike(leads.contactName, pattern),
         ilike(leads.email, pattern),
         ilike(leads.phone, pattern),
-        ilike(leads.nextAction, pattern)
+        ilike(leads.nextAction, pattern),
+        ilike(leads.segment, pattern),
+        ilike(leads.region, pattern)
       )
     );
   }
@@ -62,6 +73,14 @@ export async function GET(request: Request) {
   if (source && source !== "all") {
     conditions.push(eq(leads.source, source));
   }
+  if (segment && segment !== "all") {
+    conditions.push(eq(leads.segment, segment));
+  }
+  if (region && region !== "all") {
+    conditions.push(eq(leads.region, region));
+  }
+
+  const existingClientAlias = alias(clients, "existing_client");
 
   const rows = await db
     .select({
@@ -73,13 +92,24 @@ export async function GET(request: Request) {
       website: leads.website,
       instagram: leads.instagram,
       source: leads.source,
+      segment: leads.segment,
+      region: leads.region,
       ownerId: leads.ownerId,
       ownerName: users.name,
+      portfolioCategoryId: leads.portfolioCategoryId,
+      portfolioCategoryName: strategicPortfolio.name,
+      existingClientId: leads.existingClientId,
+      existingClientCompany: existingClientAlias.company,
       stage: leads.stage,
       lastContactAt: leads.lastContactAt,
       nextAction: leads.nextAction,
       nextFollowUpAt: leads.nextFollowUpAt,
       potentialValue: leads.potentialValue,
+      potentialSetupValue: leads.potentialSetupValue,
+      potentialMonthlyFee: leads.potentialMonthlyFee,
+      probability: leads.probability,
+      expectedCloseDate: leads.expectedCloseDate,
+      expectedRecurringStartDate: leads.expectedRecurringStartDate,
       notes: leads.notes,
       convertedClientId: leads.convertedClientId,
       convertedClientCompany: clients.company,
@@ -90,6 +120,8 @@ export async function GET(request: Request) {
     .from(leads)
     .leftJoin(users, eq(leads.ownerId, users.id))
     .leftJoin(clients, eq(leads.convertedClientId, clients.id))
+    .leftJoin(existingClientAlias, eq(leads.existingClientId, existingClientAlias.id))
+    .leftJoin(strategicPortfolio, eq(leads.portfolioCategoryId, strategicPortfolio.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(leads.updatedAt));
 
@@ -115,6 +147,15 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
+    const setupVal = parseNumericInput(d.potentialSetupValue);
+    const monthlyVal = parseNumericInput(d.potentialMonthlyFee);
+    const explicitPotential = parseNumericInput(d.potentialValue);
+    const computedPotential =
+      explicitPotential ??
+      (setupVal || monthlyVal
+        ? (Number(setupVal ?? 0) + Number(monthlyVal ?? 0) * 12).toFixed(2)
+        : null);
+
     const [created] = await db
       .insert(leads)
       .values({
@@ -125,12 +166,21 @@ export async function POST(request: Request) {
         website: d.website,
         instagram: d.instagram,
         source: d.source,
+        segment: d.segment,
+        region: d.region,
         ownerId: d.ownerId ?? authUser.id,
+        portfolioCategoryId: d.portfolioCategoryId ?? null,
+        existingClientId: d.existingClientId ?? null,
         stage: d.stage,
         lastContactAt: parseDateOrNull(d.lastContactAt),
         nextAction: d.nextAction,
         nextFollowUpAt: parseDateOrNull(d.nextFollowUpAt),
-        potentialValue: parseNumericInput(d.potentialValue),
+        potentialValue: computedPotential,
+        potentialSetupValue: setupVal,
+        potentialMonthlyFee: monthlyVal,
+        probability: d.probability ?? null,
+        expectedCloseDate: d.expectedCloseDate || null,
+        expectedRecurringStartDate: d.expectedRecurringStartDate || null,
         notes: d.notes,
       })
       .returning();

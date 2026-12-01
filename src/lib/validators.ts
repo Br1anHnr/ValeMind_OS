@@ -5,12 +5,18 @@ import {
   contractIpModeEnum,
   contractTemplateTypeEnum,
   credentialTypeEnum,
+  expenseTypeEnum,
   financialEntryTypeEnum,
   financialStatusEnum,
   leadStageEnum,
   meetingTypeEnum,
   projectStatusEnum,
   proposalStatusEnum,
+  routineFrequencyEnum,
+  strategicGoalCategoryEnum,
+  strategicGoalPeriodEnum,
+  strategicGoalStatusEnum,
+  taskCategoryEnum,
   taskPriorityEnum,
   taskStatusEnum,
 } from "@/db/schema";
@@ -58,32 +64,70 @@ export const leadInputSchema = z.object({
   website: optionalString,
   instagram: optionalString,
   source: optionalString,
+  segment: optionalString,
+  region: optionalString,
   ownerId: optionalUuid,
+  portfolioCategoryId: optionalUuid,
+  existingClientId: optionalUuid,
   stage: z.enum(leadStageEnum.enumValues).default("identificado"),
   lastContactAt: optionalString,
   nextAction: optionalString,
   nextFollowUpAt: optionalString,
   potentialValue: z.union([z.string(), z.number()]).optional().nullable(),
+  potentialSetupValue: z.union([z.string(), z.number()]).optional().nullable(),
+  potentialMonthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
+  probability: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      if (!Number.isFinite(n)) return null;
+      return Math.min(100, Math.max(0, Math.round(n)));
+    }),
+  expectedCloseDate: optionalString,
+  expectedRecurringStartDate: optionalString,
   notes: optionalString,
 });
 
 export const leadPatchSchema = leadInputSchema.partial();
 
-export const convertLeadSchema = z.object({
-  clientName: z.string().trim().min(1, "Nome do cliente é obrigatório"),
-  clientCompany: z.string().trim().min(1, "Empresa do cliente é obrigatória"),
-  clientStatus: z.enum(clientStatusEnum.enumValues).default("onboarding"),
-  ownerId: optionalUuid,
-  createProject: z.boolean().default(true),
-  projectName: optionalString,
-  projectDescription: optionalString,
-  projectStatus: z.enum(projectStatusEnum.enumValues).default("planejamento"),
-  soldValue: z.union([z.string(), z.number()]).optional().nullable(),
-  monthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
-  startDate: optionalString,
-  dueDate: optionalString,
-  nextDelivery: optionalString,
+export const leadInteractionSchema = z.object({
+  channel: z.string().trim().min(1).default("WhatsApp"),
+  summary: z.string().trim().min(1, "Descreva a interação realizada"),
+  nextStep: optionalString,
+  interactionDate: optionalString,
 });
+
+export const convertLeadSchema = z
+  .object({
+    existingClientId: optionalUuid,
+    clientName: optionalString,
+    clientCompany: optionalString,
+    clientStatus: z.enum(clientStatusEnum.enumValues).default("onboarding"),
+    ownerId: optionalUuid,
+    portfolioCategoryId: optionalUuid,
+    createProject: z.boolean().default(true),
+    projectName: optionalString,
+    projectDescription: optionalString,
+    projectStatus: z.enum(projectStatusEnum.enumValues).default("planejamento"),
+    soldValue: z.union([z.string(), z.number()]).optional().nullable(),
+    monthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
+    startDate: optionalString,
+    dueDate: optionalString,
+    nextDelivery: optionalString,
+  })
+  .refine(
+    (d) =>
+      Boolean(
+        d.existingClientId || (d.clientName && d.clientCompany)
+      ),
+    {
+      message: "Selecione um cliente existente ou informe empresa e contato do novo cliente",
+      path: ["clientCompany"],
+    }
+  );
 
 export const clientInputSchema = z.object({
   name: z.string().trim().min(1, "Nome do cliente é obrigatório"),
@@ -128,6 +172,7 @@ export const projectInputSchema = z
     newClient: inlineClientSchema.optional().nullable(),
     description: optionalString,
     ownerId: optionalUuid,
+    portfolioCategoryId: optionalUuid,
     participantIds: z.array(z.string().uuid()).optional().default([]),
     status: z.enum(projectStatusEnum.enumValues).default("planejamento"),
     startDate: optionalString,
@@ -150,6 +195,7 @@ export const projectPatchSchema = z.object({
   clientId: z.string().uuid("Selecione um cliente válido").optional(),
   description: optionalString,
   ownerId: optionalUuid,
+  portfolioCategoryId: optionalUuid,
   participantIds: z.array(z.string().uuid()).optional(),
   status: z.enum(projectStatusEnum.enumValues).optional(),
   startDate: optionalString,
@@ -186,6 +232,8 @@ export const taskInputSchema = z.object({
   projectId: optionalUuid,
   clientId: optionalUuid,
   assigneeId: optionalUuid,
+  category: z.enum(taskCategoryEnum.enumValues).optional().default("operacional"),
+  strategicGoalId: optionalUuid,
   priority: z.enum(taskPriorityEnum.enumValues).default("media"),
   dueDate: optionalString,
   status: z.enum(taskStatusEnum.enumValues).default("a_fazer"),
@@ -193,6 +241,95 @@ export const taskInputSchema = z.object({
 });
 
 export const taskPatchSchema = taskInputSchema.partial();
+
+export const strategicGoalSchema = z.object({
+  title: z.string().trim().min(1, "Título da meta é obrigatório"),
+  description: optionalString,
+  year: z.coerce.number().int().min(2024).max(2035).default(2027),
+  periodType: z.enum(strategicGoalPeriodEnum.enumValues).default("anual"),
+  quarter: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return n >= 1 && n <= 4 ? n : null;
+    }),
+  month: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return n >= 1 && n <= 12 ? n : null;
+    }),
+  category: z.enum(strategicGoalCategoryEnum.enumValues).default("operacional"),
+  metricKey: optionalString,
+  unit: z.string().trim().min(1).default("un"),
+  targetValue: z.union([z.string(), z.number()]).default(0),
+  currentValue: z.union([z.string(), z.number()]).optional().default(0),
+  status: z.enum(strategicGoalStatusEnum.enumValues).default("em_andamento"),
+  ownerId: optionalUuid,
+  sortOrder: z.coerce.number().int().optional().default(0),
+});
+
+export const strategicGoalPatchSchema = strategicGoalSchema.partial();
+
+export const strategicPortfolioSchema = z.object({
+  name: z.string().trim().min(1, "Nome da linha é obrigatório"),
+  description: optionalString,
+  priority2027: z.boolean().optional(),
+  reusableProduct: z.boolean().optional(),
+  active: z.boolean().optional(),
+});
+
+export const financialExpenseSchema = z.object({
+  description: z.string().trim().min(1, "Descrição da despesa é obrigatória"),
+  expenseType: z.enum(expenseTypeEnum.enumValues).default("fixo"),
+  category: optionalString,
+  projectId: optionalUuid,
+  amount: z.union([z.string(), z.number()]),
+  dueDate: z.string().trim().min(8, "Data de vencimento é obrigatória"),
+  paidAt: optionalString,
+  status: z.enum(financialStatusEnum.enumValues).default("pendente"),
+  recurring: z.boolean().optional().default(false),
+  notes: optionalString,
+});
+
+export const financialExpensePatchSchema = financialExpenseSchema.partial();
+
+export const recurringRoutineSchema = z.object({
+  title: z.string().trim().min(1, "Título da rotina é obrigatório"),
+  description: optionalString,
+  category: z.enum(taskCategoryEnum.enumValues).default("operacional"),
+  priority: z.enum(taskPriorityEnum.enumValues).default("media"),
+  frequency: z.enum(routineFrequencyEnum.enumValues).default("semanal"),
+  dayOfWeek: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return n >= 0 && n <= 6 ? n : null;
+    }),
+  dayOfMonth: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return n >= 1 && n <= 28 ? n : null;
+    }),
+  assigneeId: optionalUuid,
+  strategicGoalId: optionalUuid,
+  active: z.boolean().optional().default(true),
+});
+
+export const recurringRoutinePatchSchema = recurringRoutineSchema.partial();
 
 export const projectContractSchema = z
   .object({

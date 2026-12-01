@@ -21,6 +21,7 @@ import {
   getTodayYmd,
   syncRecurringFinancialEntries,
 } from "@/lib/finance";
+import { computeStrategicData } from "@/lib/strategic";
 
 function getPeriodStart(period: string): Date | null {
   const now = new Date();
@@ -54,6 +55,7 @@ export async function GET(request: Request) {
     allContracts,
     currentWeekGoals,
     recentActivities,
+    strategic2027,
   ] = await Promise.all([
     db
       .select({
@@ -173,6 +175,7 @@ export async function GET(request: Request) {
       .leftJoin(users, eq(activities.userId, users.id))
       .orderBy(desc(activities.createdAt))
       .limit(12),
+    computeStrategicData(2027),
   ]);
 
   // Comercial
@@ -348,6 +351,20 @@ export async function GET(request: Request) {
       completed: completedGoalsCount,
       completionPct: weeklyGoalsCompletionPct,
       items: currentWeekGoals,
+    },
+    strategic2027: {
+      year: strategic2027.year,
+      annualGoals: strategic2027.goals
+        .filter((g) => g.periodType === "anual")
+        .slice(0, 6)
+        .map((g) => ({
+          id: g.id,
+          title: g.title,
+          unit: g.unit,
+          realizedValue: g.realizedValue,
+          targetValue: g.targetValueNum,
+          progressPct: g.progressPct,
+        })),
     },
     recentActivities,
   });
