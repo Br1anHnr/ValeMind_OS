@@ -347,6 +347,15 @@ export const projectContractSchema = z
     monthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
     billingStartDate: optionalString,
     dueDay: z.coerce.number().int().min(1).max(31).default(10),
+    secondDueDay: z
+      .union([z.string(), z.number()])
+      .optional()
+      .nullable()
+      .transform((v) => {
+        if (v === null || v === undefined || v === "") return null;
+        const n = Number(v);
+        return Number.isInteger(n) && n >= 1 && n <= 31 ? n : null;
+      }),
     paymentMethod: optionalString,
     installmentsCount: z.coerce.number().int().min(1).max(48).default(1),
     active: z.boolean().default(true),

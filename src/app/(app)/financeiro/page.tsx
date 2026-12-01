@@ -68,6 +68,7 @@ interface ContractItem {
   monthlyFee: string | null;
   billingStartDate: string | null;
   dueDay: number;
+  secondDueDay?: number | null;
   paymentMethod: string | null;
   installmentsCount: number;
   active: boolean;
@@ -204,6 +205,7 @@ export default function FinanceiroPage() {
   const [cMonthly, setCMonthly] = useState("");
   const [cStartDate, setCStartDate] = useState("");
   const [cDueDay, setCDueDay] = useState("10");
+  const [cSecondDueDay, setCSecondDueDay] = useState("");
   const [cMethod, setCMethod] = useState("PIX");
   const [cInstallments, setCInstallments] = useState("1");
   const [cActive, setCActive] = useState(true);
@@ -338,6 +340,9 @@ export default function FinanceiroPage() {
           new Date().toISOString().slice(0, 10)
       );
       setCDueDay(String(existing.dueDay ?? 10));
+      setCSecondDueDay(
+        existing.secondDueDay ? String(existing.secondDueDay) : ""
+      );
       setCMethod(existing.paymentMethod ?? "PIX");
       setCInstallments(String(existing.installmentsCount ?? 1));
       setCActive(existing.active);
@@ -353,7 +358,8 @@ export default function FinanceiroPage() {
       setCSetup("");
       setCMonthly("");
       setCStartDate(new Date().toISOString().slice(0, 10));
-      setCDueDay("10");
+      setCDueDay("5");
+      setCSecondDueDay("");
       setCMethod("PIX");
       setCInstallments("1");
       setCActive(true);
@@ -398,6 +404,9 @@ export default function FinanceiroPage() {
         return;
       }
       setEntryModalOpen(false);
+      invalidateApiCache("/api/financial");
+      invalidateApiCache("/api/dashboard");
+      invalidateApiCache("/api/strategic");
       loadData();
     } finally {
       setSavingEntry(false);
@@ -432,6 +441,7 @@ export default function FinanceiroPage() {
           monthlyFee: cMonthly || null,
           billingStartDate: cStartDate || null,
           dueDay: Number(cDueDay) || 10,
+          secondDueDay: cSecondDueDay ? Number(cSecondDueDay) : null,
           paymentMethod: cMethod || null,
           installmentsCount: Number(cInstallments) || 1,
           active: cActive,
@@ -445,6 +455,9 @@ export default function FinanceiroPage() {
         return;
       }
       setContractModalOpen(false);
+      invalidateApiCache("/api/financial");
+      invalidateApiCache("/api/dashboard");
+      invalidateApiCache("/api/strategic");
       loadData();
     } finally {
       setSavingContract(false);
@@ -452,12 +465,22 @@ export default function FinanceiroPage() {
   }
 
   async function handleQuickStatus(id: string, status: FinancialStatus) {
+    setEntries((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, status } : item))
+    );
     const res = await fetch(`/api/financial/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    if (res.ok) loadData();
+    invalidateApiCache("/api/financial");
+    invalidateApiCache("/api/dashboard");
+    invalidateApiCache("/api/strategic");
+    if (res.ok) {
+      loadData();
+    } else {
+      loadData();
+    }
   }
 
   async function handleDeleteEntry(entry: FinancialEntryItem) {
@@ -1068,7 +1091,10 @@ export default function FinanceiroPage() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500">
-                  <span>Vencimento dia {c.dueDay}</span>
+                  <span>
+                    Vencimento dia {c.dueDay}
+                    {c.secondDueDay ? ` e dia ${c.secondDueDay} (50/50)` : ""}
+                  </span>
                   {c.paymentMethod ? <span>· {c.paymentMethod}</span> : null}
                   <span>· {c.installmentsCount} parcela(s)</span>
                   {c.billingStartDate ? (
@@ -1709,6 +1735,20 @@ export default function FinanceiroPage() {
                 max={31}
                 value={cDueDay}
                 onChange={(e) => setCDueDay(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                2º dia de vencimento (opcional — divide 50/50)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={31}
+                value={cSecondDueDay}
+                onChange={(e) => setCSecondDueDay(e.target.value)}
+                placeholder="Ex.: 20 (dia 05 e dia 20)"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
             </div>

@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, ne } from "drizzle-orm";
+import { and, eq, lt, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { financialEntries, projects, recurringPayments } from "@/db/schema";
 
@@ -34,11 +34,12 @@ export function getCurrentWeekStartYmd(): string {
 
 /**
  * Gera automaticamente os lançamentos de mensalidades recorrentes
- * (mês atual + próximos 3 meses) de forma idempotente e marca
- * lançamentos vencidos não pagos como atrasados.
+ * (mês atual + próximos 3 meses) de forma idempotente, suportando
+ * cobrança mensal simples ou parcelada em 2 dias no mês (ex.: dia 05 e dia 20).
  *
- * Usa throttle de 5 min por instância (ou force=true ao salvar contratos)
- * para não adicionar queries extras a cada carregamento de Dashboard/Financeiro.
+ * - Não recria meses anteriores já removidos (começa no mês atual ou início futuro).
+ * - Respeita alterações manuais para "pendente" (só marca automaticamente como
+ *   atrasado lançamentos ainda no estado automático "previsto").
  */
 export async function syncRecurringFinancialEntries(options?: {
   force?: boolean;
@@ -72,6 +73,7 @@ export async function syncRecurringFinancialEntries(options?: {
         monthlyFee: recurringPayments.monthlyFee,
         billingStartDate: recurringPayments.billingStartDate,
         dueDay: recurringPayments.dueDay,
+        secondDueDay: recurringPayments.secondDueDay,
         paymentMethod: recurringPayments.paymentMethod,
         projectName: projects.name,
         projectStatus: projects.status,
@@ -105,39 +107,71 @@ export async function syncRecurringFinancialEntries(options?: {
 
       const startMonthSerial = startYear * 12 + startMonth;
       const currentMonthSerial = currentYear * 12 + currentMonth;
+      // Começa no mês atual (ou no início futuro do contrato) — nunca recria retroativos
+      const firstSerial = Math.max(startMonthSerial, currentMonthSerial);
       const endMonthSerial = Math.max(
         currentMonthSerial + monthsHorizon,
         startMonthSerial + monthsHorizon
       );
 
-      // Garante geração a partir do menor entre inicio (limitado a 6 meses atrás) e mês atual
-      const firstSerial = Math.max(startMonthSerial, currentMonthSerial - 6);
+      const hasSplitBilling =
+        contract.secondDueDay !== null &&
+        contract.secondDueDay !== undefined &&
+        contract.secondDueDay !== contract.dueDay;
+
+      const billingDays = hasSplitBilling
+        ? [contract.dueDay || 5, contract.secondDueDay!].sort((a, b) => a - b)
+        : [contract.dueDay || 10];
 
       for (let serial = firstSerial; serial <= endMonthSerial; serial++) {
         const y = Math.floor(serial / 12);
         const m = serial % 12;
-        const refMonth = `${y}-${String(m + 1).padStart(2, "0")}`;
-        const dueDate = formatDateYmd(y, m, contract.dueDay || 10);
+        const baseRefMonth = `${y}-${String(m + 1).padStart(2, "0")}`;
 
-        let status: "previsto" | "pendente" | "atrasado" = "previsto";
-        if (dueDate < todayYmd) {
-          status = "atrasado";
-        } else if (serial === currentMonthSerial) {
-          status = "pendente";
+        if (billingDays.length === 2) {
+          const halfFirst = Math.round((fee / 2) * 100) / 100;
+          const halfSecond = Math.round((fee - halfFirst) * 100) / 100;
+          const parts = [
+            { idx: 1, day: billingDays[0], amount: halfFirst },
+            { idx: 2, day: billingDays[1], amount: halfSecond },
+          ];
+
+          for (const part of parts) {
+            const dueDate = formatDateYmd(y, m, part.day);
+            const status: "previsto" | "pendente" =
+              serial === currentMonthSerial ? "pendente" : "previsto";
+
+            allRowsToInsert.push({
+              clientId: contract.clientId,
+              projectId: contract.projectId,
+              recurringPaymentId: contract.id,
+              description: `Mensalidade ${baseRefMonth} (${part.idx}/2) — ${contract.projectName}`,
+              entryType: "recorrente",
+              referenceMonth: `${baseRefMonth}-p${part.idx}`,
+              amount: part.amount.toFixed(2),
+              dueDate,
+              status,
+              paymentMethod: contract.paymentMethod,
+            });
+          }
+        } else {
+          const dueDate = formatDateYmd(y, m, billingDays[0]);
+          const status: "previsto" | "pendente" =
+            serial === currentMonthSerial ? "pendente" : "previsto";
+
+          allRowsToInsert.push({
+            clientId: contract.clientId,
+            projectId: contract.projectId,
+            recurringPaymentId: contract.id,
+            description: `Mensalidade ${baseRefMonth} — ${contract.projectName}`,
+            entryType: "recorrente",
+            referenceMonth: baseRefMonth,
+            amount: fee.toFixed(2),
+            dueDate,
+            status,
+            paymentMethod: contract.paymentMethod,
+          });
         }
-
-        allRowsToInsert.push({
-          clientId: contract.clientId,
-          projectId: contract.projectId,
-          recurringPaymentId: contract.id,
-          description: `Mensalidade ${refMonth} — ${contract.projectName}`,
-          entryType: "recorrente",
-          referenceMonth: refMonth,
-          amount: fee.toFixed(2),
-          dueDate,
-          status,
-          paymentMethod: contract.paymentMethod,
-        });
       }
     }
 
@@ -157,14 +191,14 @@ export async function syncRecurringFinancialEntries(options?: {
       );
     }
 
-    // Atualiza vencidos automaticamente em paralelo com o batch insert
+    // Só promove "previsto" vencido para "atrasado", respeitando quem alterou manualmente para "pendente"
     ops.push(
       db
         .update(financialEntries)
         .set({ status: "atrasado", updatedAt: new Date() })
         .where(
           and(
-            inArray(financialEntries.status, ["previsto", "pendente"]),
+            eq(financialEntries.status, "previsto"),
             lt(financialEntries.dueDate, todayYmd)
           )
         )

@@ -602,6 +602,7 @@ export const recurringPayments = pgTable(
     monthlyFee: numeric("monthly_fee", { precision: 12, scale: 2 }),
     billingStartDate: date("billing_start_date"),
     dueDay: integer("due_day").notNull().default(10),
+    secondDueDay: integer("second_due_day"),
     paymentMethod: text("payment_method"),
     installmentsCount: integer("installments_count").notNull().default(1),
     active: boolean("active").notNull().default(true),

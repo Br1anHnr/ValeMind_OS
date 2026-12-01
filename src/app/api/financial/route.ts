@@ -140,6 +140,7 @@ export async function GET(request: Request) {
           monthlyFee: recurringPayments.monthlyFee,
           billingStartDate: recurringPayments.billingStartDate,
           dueDay: recurringPayments.dueDay,
+          secondDueDay: recurringPayments.secondDueDay,
           paymentMethod: recurringPayments.paymentMethod,
           installmentsCount: recurringPayments.installmentsCount,
           active: recurringPayments.active,
