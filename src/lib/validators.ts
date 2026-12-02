@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  apiTokenAccessEnum,
   clientStatusEnum,
   contractDocStatusEnum,
   contractIpModeEnum,
@@ -330,6 +331,48 @@ export const recurringRoutineSchema = z.object({
 });
 
 export const recurringRoutinePatchSchema = recurringRoutineSchema.partial();
+
+export const cliAuthSchema = z.object({
+  email: z.string().trim().email("Informe um e-mail válido"),
+  password: z.string().min(1, "Informe a senha"),
+  deviceName: z
+    .string()
+    .trim()
+    .min(1, "Informe o nome do dispositivo")
+    .max(80)
+    .optional()
+    .default("ValeMind CLI"),
+  accessLevel: z.enum(apiTokenAccessEnum.enumValues).optional().default("read_write"),
+  expiresInDays: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return 90;
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : 90;
+    }),
+});
+
+export const createApiTokenSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Informe um nome para identificar o token")
+    .max(80),
+  accessLevel: z.enum(apiTokenAccessEnum.enumValues).optional().default("read_write"),
+  expiresInDays: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "" || v === "never" || v === 0) {
+        return null;
+      }
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : null;
+    }),
+});
 
 export const projectContractSchema = z
   .object({

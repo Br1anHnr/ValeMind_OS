@@ -12,7 +12,11 @@ const responseCache = new Map<string, CacheEntry>();
 const inflightRequests = new Map<string, Promise<unknown>>();
 
 function isBlockedFromCache(url: string): boolean {
-  return url.startsWith("/api/vault") || url.startsWith("/api/auth/");
+  return (
+    url.startsWith("/api/vault") ||
+    url.startsWith("/api/auth/") ||
+    url.startsWith("/api/cli/tokens")
+  );
 }
 
 function setCacheEntry<T>(url: string, data: T): void {

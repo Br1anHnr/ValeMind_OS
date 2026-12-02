@@ -208,6 +208,11 @@ export const routineFrequencyEnum = pgEnum("routine_frequency", [
   "mensal",
 ]);
 
+export const apiTokenAccessEnum = pgEnum("api_token_access", [
+  "read_write",
+  "read_only",
+]);
+
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
@@ -231,6 +236,30 @@ export const sessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("sessions_user_id_idx").on(table.userId)]
+);
+
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    accessLevel: apiTokenAccessEnum("access_level")
+      .notNull()
+      .default("read_write"),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("api_tokens_user_id_idx").on(table.userId),
+    index("api_tokens_revoked_idx").on(table.revokedAt),
+  ]
 );
 
 export const clients = pgTable(
@@ -943,3 +972,5 @@ export type StrategicPlanningConfig = typeof strategicPlanningConfig.$inferSelec
 export type FinancialExpense = typeof financialExpenses.$inferSelect;
 export type RecurringTaskRoutine = typeof recurringTaskRoutines.$inferSelect;
 export type LeadInteraction = typeof leadInteractions.$inferSelect;
+export type ApiTokenAccess = (typeof apiTokenAccessEnum.enumValues)[number];
+export type ApiToken = typeof apiTokens.$inferSelect;

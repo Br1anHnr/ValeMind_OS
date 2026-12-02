@@ -1,25 +1,52 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { eq, and, gt } from "drizzle-orm";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { sessions, users } from "@/db/schema";
-import { hasPermission, type AuthUser, type Permission } from "@/lib/permissions";
+import {
+  apiTokens,
+  sessions,
+  users,
+  type ApiTokenAccess,
+} from "@/db/schema";
+import {
+  hasPermission,
+  type AuthUser,
+  type Permission,
+} from "@/lib/permissions";
 
 export const SESSION_COOKIE_NAME = "valemind_session";
 const SESSION_DURATION_DAYS = 14;
-const SESSION_CACHE_TTL_MS = 30_000;
-const SESSION_CACHE_MAX_ENTRIES = 200;
+const AUTH_CACHE_TTL_MS = 30_000;
+const AUTH_CACHE_MAX_ENTRIES = 200;
+const TOKEN_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
 
-interface CachedSessionEntry {
-  user: AuthUser | null;
+export interface ActiveTokenMeta {
+  id: string;
+  name: string;
+  prefix: string;
+  accessLevel: ApiTokenAccess;
+  expiresAt: string | null;
+}
+
+export interface AuthContext {
+  user: AuthUser;
+  authMethod: "session" | "api_token";
+  token: ActiveTokenMeta | null;
+}
+
+interface CachedAuthEntry {
+  ctx: AuthContext | null;
   expiresAt: number;
 }
 
 const globalForAuthCache = globalThis as unknown as {
-  valemindSessionCache?: Map<string, CachedSessionEntry>;
-  valemindSessionInflight?: Map<string, Promise<AuthUser | null>>;
+  valemindSessionCache?: Map<string, CachedAuthEntry>;
+  valemindSessionInflight?: Map<string, Promise<AuthContext | null>>;
+  valemindApiTokenCache?: Map<string, CachedAuthEntry>;
+  valemindApiTokenInflight?: Map<string, Promise<AuthContext | null>>;
+  valemindTokenLastUsedAt?: Map<string, number>;
 };
 
 const sessionCache =
@@ -29,14 +56,37 @@ const sessionInflight =
   globalForAuthCache.valemindSessionInflight ??
   (globalForAuthCache.valemindSessionInflight = new Map());
 
+const apiTokenCache =
+  globalForAuthCache.valemindApiTokenCache ??
+  (globalForAuthCache.valemindApiTokenCache = new Map());
+const apiTokenInflight =
+  globalForAuthCache.valemindApiTokenInflight ??
+  (globalForAuthCache.valemindApiTokenInflight = new Map());
+const tokenLastUsedMap =
+  globalForAuthCache.valemindTokenLastUsedAt ??
+  (globalForAuthCache.valemindTokenLastUsedAt = new Map());
+
 export function invalidateUserSessionsCache(userId?: string): void {
   if (!userId) {
     sessionCache.clear();
     return;
   }
   for (const [key, entry] of sessionCache.entries()) {
-    if (!entry.user || entry.user.id === userId) {
+    if (!entry.ctx || entry.ctx.user.id === userId) {
       sessionCache.delete(key);
+    }
+  }
+}
+
+export function invalidateApiTokenCache(tokenIdOrHash?: string): void {
+  if (!tokenIdOrHash) {
+    apiTokenCache.clear();
+    return;
+  }
+  apiTokenCache.delete(tokenIdOrHash);
+  for (const [key, entry] of apiTokenCache.entries()) {
+    if (entry.ctx?.token?.id === tokenIdOrHash) {
+      apiTokenCache.delete(key);
     }
   }
 }
@@ -49,12 +99,14 @@ function getAuthSecret(): string {
   return secret;
 }
 
-function hashToken(rawToken: string): string {
+export function hashToken(rawToken: string): string {
   return createHash("sha256").update(rawToken).digest("hex");
 }
 
 function signToken(rawToken: string): string {
-  const sig = createHmac("sha256", getAuthSecret()).update(rawToken).digest("hex");
+  const sig = createHmac("sha256", getAuthSecret())
+    .update(rawToken)
+    .digest("hex");
   return `${rawToken}.${sig}`;
 }
 
@@ -73,6 +125,43 @@ function verifySignedToken(signedValue: string): string | null {
   if (sigBuf.length !== expectedBuf.length) return null;
 
   return timingSafeEqual(sigBuf, expectedBuf) ? rawToken : null;
+}
+
+export async function createApiToken(params: {
+  userId: string;
+  name: string;
+  accessLevel?: ApiTokenAccess;
+  expiresInDays?: number | null;
+}) {
+  const secretBytes = randomBytes(24).toString("hex");
+  const plainToken = `vm_live_${secretBytes}`;
+  const tokenPrefix = plainToken.slice(0, 14);
+  const tokenHash = hashToken(plainToken);
+  const expiresAt =
+    params.expiresInDays && params.expiresInDays > 0
+      ? new Date(Date.now() + params.expiresInDays * 24 * 60 * 60 * 1000)
+      : null;
+
+  const [created] = await db
+    .insert(apiTokens)
+    .values({
+      userId: params.userId,
+      name: params.name.trim(),
+      tokenPrefix,
+      tokenHash,
+      accessLevel: params.accessLevel ?? "read_write",
+      expiresAt,
+    })
+    .returning({
+      id: apiTokens.id,
+      name: apiTokens.name,
+      tokenPrefix: apiTokens.tokenPrefix,
+      accessLevel: apiTokens.accessLevel,
+      expiresAt: apiTokens.expiresAt,
+      createdAt: apiTokens.createdAt,
+    });
+
+  return { tokenRecord: created, plainToken };
 }
 
 export async function createSession(userId: string): Promise<void> {
@@ -120,11 +209,13 @@ export async function destroySession(): Promise<void> {
   });
 }
 
-async function resolveSessionUser(tokenHash: string): Promise<AuthUser | null> {
+async function resolveSessionContext(
+  tokenHash: string
+): Promise<AuthContext | null> {
   const now = Date.now();
   const cached = sessionCache.get(tokenHash);
   if (cached && cached.expiresAt > now) {
-    return cached.user;
+    return cached.ctx;
   }
 
   const inflight = sessionInflight.get(tokenHash);
@@ -152,22 +243,25 @@ async function resolveSessionUser(tokenHash: string): Promise<AuthUser | null> {
         .limit(1);
 
       const user = rows[0] ?? null;
+      const ctx: AuthContext | null = user
+        ? { user, authMethod: "session", token: null }
+        : null;
 
-      if (sessionCache.size >= SESSION_CACHE_MAX_ENTRIES) {
+      if (sessionCache.size >= AUTH_CACHE_MAX_ENTRIES) {
         const oldestKey = sessionCache.keys().next().value;
         if (oldestKey) sessionCache.delete(oldestKey);
       }
 
-      if (user) {
+      if (ctx) {
         sessionCache.set(tokenHash, {
-          user,
-          expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+          ctx,
+          expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
         });
       } else {
         sessionCache.delete(tokenHash);
       }
 
-      return user;
+      return ctx;
     } finally {
       sessionInflight.delete(tokenHash);
     }
@@ -177,15 +271,134 @@ async function resolveSessionUser(tokenHash: string): Promise<AuthUser | null> {
   return promise;
 }
 
+function touchApiTokenLastUsed(tokenId: string): void {
+  const now = Date.now();
+  const lastTouch = tokenLastUsedMap.get(tokenId) ?? 0;
+  if (now - lastTouch < TOKEN_LAST_USED_THROTTLE_MS) return;
+  tokenLastUsedMap.set(tokenId, now);
+  void db
+    .update(apiTokens)
+    .set({ lastUsedAt: new Date(now) })
+    .where(eq(apiTokens.id, tokenId))
+    .catch(() => {
+      // Atualização assíncrona de telemetria nunca quebra a requisição
+    });
+}
+
+async function resolveApiTokenContext(
+  rawBearerToken: string
+): Promise<AuthContext | null> {
+  const tokenHash = hashToken(rawBearerToken);
+  const now = Date.now();
+  const cached = apiTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > now) {
+    if (cached.ctx?.token?.id) touchApiTokenLastUsed(cached.ctx.token.id);
+    return cached.ctx;
+  }
+
+  const inflight = apiTokenInflight.get(tokenHash);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    try {
+      const nowDate = new Date();
+      const rows = await db
+        .select({
+          tokenId: apiTokens.id,
+          tokenName: apiTokens.name,
+          tokenPrefix: apiTokens.tokenPrefix,
+          accessLevel: apiTokens.accessLevel,
+          expiresAt: apiTokens.expiresAt,
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          role: users.role,
+          active: users.active,
+        })
+        .from(apiTokens)
+        .innerJoin(users, eq(apiTokens.userId, users.id))
+        .where(
+          and(
+            eq(apiTokens.tokenHash, tokenHash),
+            isNull(apiTokens.revokedAt),
+            or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, nowDate)),
+            eq(users.active, true)
+          )
+        )
+        .limit(1);
+
+      const row = rows[0];
+      const ctx: AuthContext | null = row
+        ? {
+            user: {
+              id: row.id,
+              name: row.name,
+              email: row.email,
+              role: row.role,
+              active: row.active,
+            },
+            authMethod: "api_token",
+            token: {
+              id: row.tokenId,
+              name: row.tokenName,
+              prefix: row.tokenPrefix,
+              accessLevel: row.accessLevel,
+              expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+            },
+          }
+        : null;
+
+      if (apiTokenCache.size >= AUTH_CACHE_MAX_ENTRIES) {
+        const oldestKey = apiTokenCache.keys().next().value;
+        if (oldestKey) apiTokenCache.delete(oldestKey);
+      }
+
+      if (ctx) {
+        apiTokenCache.set(tokenHash, {
+          ctx,
+          expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+        });
+        if (ctx.token?.id) touchApiTokenLastUsed(ctx.token.id);
+      } else {
+        apiTokenCache.delete(tokenHash);
+      }
+
+      return ctx;
+    } finally {
+      apiTokenInflight.delete(tokenHash);
+    }
+  })();
+
+  apiTokenInflight.set(tokenHash, promise);
+  return promise;
+}
+
+export const getCurrentAuthContext = cache(
+  async (): Promise<AuthContext | null> => {
+    const reqHeaders = await headers();
+    const authHeader = (reqHeaders.get("authorization") ?? "").trim();
+    if (authHeader.toLowerCase().startsWith("bearer ")) {
+      const rawToken = authHeader.slice(7).trim();
+      if (rawToken.startsWith("vm_")) {
+        return resolveApiTokenContext(rawToken);
+      }
+      return null;
+    }
+
+    const cookieStore = await cookies();
+    const signedCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (!signedCookie) return null;
+
+    const rawToken = verifySignedToken(signedCookie);
+    if (!rawToken) return null;
+
+    return resolveSessionContext(hashToken(rawToken));
+  }
+);
+
 export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
-  const cookieStore = await cookies();
-  const signedCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!signedCookie) return null;
-
-  const rawToken = verifySignedToken(signedCookie);
-  if (!rawToken) return null;
-
-  return resolveSessionUser(hashToken(rawToken));
+  const ctx = await getCurrentAuthContext();
+  return ctx?.user ?? null;
 });
 
 export async function requireUser(permission?: Permission): Promise<AuthUser> {
@@ -199,9 +412,18 @@ export async function requireUser(permission?: Permission): Promise<AuthUser> {
   return user;
 }
 
-export async function requireApiUser(permission?: Permission): Promise<AuthUser | null> {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  if (permission && !hasPermission(user, permission)) return null;
-  return user;
+export async function requireApiUser(
+  permission?: Permission
+): Promise<AuthUser | null> {
+  const ctx = await getCurrentAuthContext();
+  if (!ctx) return null;
+  if (
+    ctx.authMethod === "api_token" &&
+    ctx.token?.accessLevel === "read_only" &&
+    permission?.endsWith(":write")
+  ) {
+    return null;
+  }
+  if (permission && !hasPermission(ctx.user, permission)) return null;
+  return ctx.user;
 }

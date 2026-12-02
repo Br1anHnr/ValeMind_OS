@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const SESSION_COOKIE_NAME = "valemind_session";
 
-const PUBLIC_PATHS = ["/login", "/api/auth/login"];
+const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/cli/auth"];
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -19,12 +19,19 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const hasSessionCookie = Boolean(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  const hasSessionCookie = Boolean(
+    request.cookies.get(SESSION_COOKIE_NAME)?.value
+  );
+  const authHeader = request.headers.get("authorization") ?? "";
+  const hasBearerToken =
+    pathname.startsWith("/api/") &&
+    /^Bearer\s+vm_[a-zA-Z0-9_-]{16,}$/.test(authHeader.trim());
+
   const isPublic = PUBLIC_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
 
-  if (!hasSessionCookie && !isPublic) {
+  if (!hasSessionCookie && !hasBearerToken && !isPublic) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
     }
