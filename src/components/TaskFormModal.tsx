@@ -55,6 +55,7 @@ interface TaskFormModalProps {
   initialTask?: TaskRecord | null;
   defaultProjectId?: string;
   defaultClientId?: string;
+  defaultStatus?: TaskStatus;
 }
 
 export function TaskFormModal({
@@ -67,6 +68,7 @@ export function TaskFormModal({
   initialTask,
   defaultProjectId,
   defaultClientId,
+  defaultStatus,
 }: TaskFormModalProps) {
   const isEditing = Boolean(initialTask);
   const [title, setTitle] = useState("");
@@ -116,10 +118,10 @@ export function TaskFormModal({
       setStrategicGoalId("");
       setPriority("media");
       setDueDate("");
-      setStatus("a_fazer");
+      setStatus(defaultStatus ?? "a_fazer");
       setDescription("");
     }
-  }, [open, initialTask, defaultProjectId, defaultClientId]);
+  }, [open, initialTask, defaultProjectId, defaultClientId, defaultStatus]);
 
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);

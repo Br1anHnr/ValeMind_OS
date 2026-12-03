@@ -1,14 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowRight,
   Calendar,
   CheckCircle2,
   CheckSquare,
   Compass,
   FolderKanban,
+  GripVertical,
+  Kanban,
+  Layers,
+  List,
   Pencil,
   Plus,
   RefreshCw,
@@ -16,6 +21,7 @@ import {
   Search,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import {
   ROUTINE_FREQUENCIES,
@@ -34,7 +40,11 @@ import type {
   TaskStatus,
 } from "@/db/schema";
 import { formatDate, isTaskOverdue } from "@/lib/format";
-import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
+import {
+  fetchJsonCached,
+  getCachedJson,
+  invalidateApiCache,
+} from "@/lib/client-cache";
 import { Modal } from "@/components/Modal";
 import {
   TaskFormModal,
@@ -44,7 +54,8 @@ import {
 import type { SimpleUser } from "@/components/LeadFormModal";
 import type { SimpleClient } from "@/components/ProjectFormModal";
 
-type TaskView = "mine" | "week" | "by_project" | "overdue" | "all" | "rotinas";
+type DisplayMode = "kanban" | "by_project" | "list" | "rotinas";
+type QuickScope = "all" | "mine" | "week" | "overdue";
 
 interface RoutineItem {
   id: string;
@@ -62,14 +73,64 @@ interface RoutineItem {
   active: boolean;
 }
 
-const VIEW_TABS: { value: TaskView; label: string }[] = [
-  { value: "all", label: "Todas" },
-  { value: "mine", label: "Minhas tarefas" },
-  { value: "week", label: "Tarefas da semana" },
-  { value: "by_project", label: "Por projeto" },
-  { value: "overdue", label: "Atrasadas" },
-  { value: "rotinas", label: "Rotinas recorrentes" },
-];
+const PRIORITY_RANK: Record<TaskPriority, number> = {
+  urgente: 0,
+  alta: 1,
+  media: 2,
+  baixa: 3,
+};
+
+const PRIORITY_BORDER: Record<TaskPriority, string> = {
+  urgente: "border-l-rose-500",
+  alta: "border-l-amber-500",
+  media: "border-l-sky-400",
+  baixa: "border-l-slate-300",
+};
+
+const NEXT_STATUS: Record<TaskStatus, TaskStatus | null> = {
+  a_fazer: "em_andamento",
+  em_andamento: "revisao",
+  revisao: "concluido",
+  concluido: null,
+};
+
+const COLUMN_STYLES: Record<
+  TaskStatus,
+  { headerBg: string; countBg: string; ring: string }
+> = {
+  a_fazer: {
+    headerBg: "bg-slate-100/80 border-slate-200/80",
+    countBg: "bg-white text-slate-700",
+    ring: "ring-slate-400/50 bg-slate-100/60",
+  },
+  em_andamento: {
+    headerBg: "bg-blue-50/80 border-blue-200/70",
+    countBg: "bg-white text-blue-700",
+    ring: "ring-blue-400/60 bg-blue-50/50",
+  },
+  revisao: {
+    headerBg: "bg-violet-50/80 border-violet-200/70",
+    countBg: "bg-white text-violet-700",
+    ring: "ring-violet-400/60 bg-violet-50/50",
+  },
+  concluido: {
+    headerBg: "bg-emerald-50/80 border-emerald-200/70",
+    countBg: "bg-white text-emerald-700",
+    ring: "ring-emerald-400/60 bg-emerald-50/50",
+  },
+};
+
+function getInitials(name: string | null | undefined): string {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getFirstName(name: string | null | undefined): string {
+  if (!name) return "Sem resp.";
+  return name.trim().split(/\s+/)[0];
+}
 
 export default function TarefasPage() {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
@@ -79,14 +140,22 @@ export default function TarefasPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [view, setView] = useState<TaskView>("all");
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("kanban");
+  const [scope, setScope] = useState<QuickScope>("all");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [projectFilter, setProjectFilter] = useState("all");
-  const [assigneeFilter, setAssigneeFilter] = useState("all");
+  const [assigneeFilter, setAssigneeFilter] = useState("all"); // "all" | "unassigned" | userId
 
+  // Drag & Drop + inline quick add
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const [quickAddCol, setQuickAddCol] = useState<TaskStatus | null>(null);
+  const [quickAddTitle, setQuickAddTitle] = useState("");
+  const [quickAdding, setQuickAdding] = useState(false);
+
+  // Routines
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
   const [routineModalOpen, setRoutineModalOpen] = useState(false);
   const [rTitle, setRTitle] = useState("");
@@ -101,8 +170,11 @@ export default function TarefasPage() {
   const [syncingRoutines, setSyncingRoutines] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
+  // Task Modal
   const [formOpen, setFormOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskRecord | null>(null);
+  const [defaultModalStatus, setDefaultModalStatus] =
+    useState<TaskStatus>("a_fazer");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -112,13 +184,16 @@ export default function TarefasPage() {
 
   const loadData = useCallback(async () => {
     const qs = new URLSearchParams();
-    if (view !== "by_project" && view !== "rotinas") qs.set("view", view);
+    if (scope !== "all") qs.set("view", scope);
     if (search.trim()) qs.set("search", search.trim());
     if (categoryFilter !== "all") qs.set("category", categoryFilter);
-    if (statusFilter !== "all") qs.set("status", statusFilter);
     if (priorityFilter !== "all") qs.set("priority", priorityFilter);
     if (projectFilter !== "all") qs.set("projectId", projectFilter);
-    if (assigneeFilter !== "all" && view !== "mine") {
+    if (
+      assigneeFilter !== "all" &&
+      assigneeFilter !== "unassigned" &&
+      scope !== "mine"
+    ) {
       qs.set("assigneeId", assigneeFilter);
     }
     const url = `/api/tasks?${qs.toString()}`;
@@ -166,10 +241,9 @@ export default function TarefasPage() {
       setLoading(false);
     }
   }, [
-    view,
+    scope,
     search,
     categoryFilter,
-    statusFilter,
     priorityFilter,
     projectFilter,
     assigneeFilter,
@@ -184,6 +258,70 @@ export default function TarefasPage() {
     return () => clearTimeout(timer);
   }, [loadData, search]);
 
+  const visibleTasks = useMemo(() => {
+    const filtered =
+      assigneeFilter === "unassigned"
+        ? tasks.filter((t) => !t.assigneeId)
+        : tasks;
+
+    return [...filtered].sort((a, b) => {
+      const aOver = isTaskOverdue(a.dueDate, a.status) ? 0 : 1;
+      const bOver = isTaskOverdue(b.dueDate, b.status) ? 0 : 1;
+      if (aOver !== bOver) return aOver - bOver;
+
+      const pa = PRIORITY_RANK[a.priority] ?? 2;
+      const pb = PRIORITY_RANK[b.priority] ?? 2;
+      if (pa !== pb) return pa - pb;
+
+      if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+      if (a.dueDate) return -1;
+      if (b.dueDate) return 1;
+      return a.title.localeCompare(b.title);
+    });
+  }, [tasks, assigneeFilter]);
+
+  const tasksByStatus = useMemo(() => {
+    const map: Record<TaskStatus, TaskRecord[]> = {
+      a_fazer: [],
+      em_andamento: [],
+      revisao: [],
+      concluido: [],
+    };
+    for (const t of visibleTasks) {
+      map[t.status]?.push(t);
+    }
+    return map;
+  }, [visibleTasks]);
+
+  const metrics = useMemo(() => {
+    const open = visibleTasks.filter((t) => t.status !== "concluido").length;
+    const inProgress = visibleTasks.filter(
+      (t) => t.status === "em_andamento" || t.status === "revisao"
+    ).length;
+    const overdue = visibleTasks.filter((t) =>
+      isTaskOverdue(t.dueDate, t.status)
+    ).length;
+    const done = visibleTasks.filter((t) => t.status === "concluido").length;
+    return { open, inProgress, overdue, done };
+  }, [visibleTasks]);
+
+  const hasActiveFilters =
+    scope !== "all" ||
+    search.trim() !== "" ||
+    categoryFilter !== "all" ||
+    priorityFilter !== "all" ||
+    projectFilter !== "all" ||
+    assigneeFilter !== "all";
+
+  function clearFilters() {
+    setScope("all");
+    setSearch("");
+    setCategoryFilter("all");
+    setPriorityFilter("all");
+    setProjectFilter("all");
+    setAssigneeFilter("all");
+  }
+
   async function handleQuickStatus(taskId: string, status: TaskStatus) {
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, status } : t))
@@ -195,7 +333,51 @@ export default function TarefasPage() {
     });
     invalidateApiCache("/api/tasks");
     invalidateApiCache("/api/dashboard");
+    invalidateApiCache("/api/strategic");
     if (!res.ok) loadData();
+  }
+
+  async function handleInlineQuickAdd(status: TaskStatus) {
+    const title = quickAddTitle.trim();
+    if (!title || quickAdding) return;
+    setQuickAdding(true);
+    try {
+      const selectedProject =
+        projectFilter !== "all"
+          ? projects.find((p) => p.id === projectFilter)
+          : null;
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          status,
+          priority:
+            priorityFilter !== "all"
+              ? (priorityFilter as TaskPriority)
+              : "media",
+          category:
+            categoryFilter !== "all"
+              ? (categoryFilter as TaskCategory)
+              : "operacional",
+          projectId: selectedProject?.id ?? null,
+          clientId: selectedProject?.clientId ?? null,
+          assigneeId:
+            assigneeFilter !== "all" && assigneeFilter !== "unassigned"
+              ? assigneeFilter
+              : null,
+        }),
+      });
+      if (res.ok) {
+        setQuickAddTitle("");
+        setQuickAddCol(null);
+        invalidateApiCache("/api/tasks");
+        invalidateApiCache("/api/dashboard");
+        loadData();
+      }
+    } finally {
+      setQuickAdding(false);
+    }
   }
 
   async function handleDelete(task: TaskRecord) {
@@ -284,22 +466,208 @@ export default function TarefasPage() {
     }
   }
 
-  // Agrupamento por projeto para a visao "Por projeto"
-  const groupedByProject = tasks.reduce<
-    { key: string; label: string; projectId: string | null; items: TaskRecord[] }[]
-  >((groups, task) => {
-    const key = task.projectId ?? "__internal__";
-    const label = task.projectName
-      ? `${task.projectName}${task.clientCompany ? ` (${task.clientCompany})` : ""}`
-      : "Operação Interna (sem projeto)";
-    let group = groups.find((g) => g.key === key);
-    if (!group) {
-      group = { key, label, projectId: task.projectId, items: [] };
-      groups.push(group);
-    }
-    group.items.push(task);
-    return groups;
-  }, []);
+  const groupedByProject = useMemo(() => {
+    return visibleTasks.reduce<
+      {
+        key: string;
+        label: string;
+        projectId: string | null;
+        items: TaskRecord[];
+      }[]
+    >((groups, task) => {
+      const key = task.projectId ?? "__internal__";
+      const label = task.projectName
+        ? `${task.projectName}${task.clientCompany ? ` (${task.clientCompany})` : ""}`
+        : "Operação Interna (sem projeto)";
+      let group = groups.find((g) => g.key === key);
+      if (!group) {
+        group = { key, label, projectId: task.projectId, items: [] };
+        groups.push(group);
+      }
+      group.items.push(task);
+      return groups;
+    }, []);
+  }, [visibleTasks]);
+
+  function openNewTaskModal(status: TaskStatus = "a_fazer") {
+    setEditingTask(null);
+    setDefaultModalStatus(status);
+    setFormOpen(true);
+  }
+
+  function renderKanbanCard(task: TaskRecord) {
+    const pr = TASK_PRIORITY_MAP[task.priority];
+    const overdue = isTaskOverdue(task.dueDate, task.status);
+    const done = task.status === "concluido";
+    const nextStatus = NEXT_STATUS[task.status];
+    const isDragging = draggingId === task.id;
+
+    return (
+      <div
+        key={task.id}
+        draggable
+        onDragStart={(e) => {
+          setDraggingId(task.id);
+          e.dataTransfer.setData("text/plain", task.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDragOverCol(null);
+        }}
+        className={`group relative rounded-xl border border-slate-200/90 border-l-4 ${PRIORITY_BORDER[task.priority]} bg-white p-3 shadow-2xs transition hover:border-slate-300 hover:shadow-sm ${
+          isDragging ? "opacity-40 scale-[0.98]" : ""
+        } ${done ? "opacity-75" : ""}`}
+      >
+        {/* Top row: project chip + quick hover actions */}
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-300 group-hover:text-slate-400" />
+            {task.projectId && task.projectName ? (
+              <Link
+                href={`/projetos/${task.projectId}`}
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex max-w-[175px] items-center gap-1 truncate rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                <FolderKanban className="h-2.5 w-2.5 shrink-0" />
+                <span className="truncate">{task.projectName}</span>
+              </Link>
+            ) : (
+              <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                Interno
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTask(task);
+                setFormOpen(true);
+              }}
+              title="Editar tarefa"
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDelete(task)}
+              title="Excluir tarefa"
+              className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Title (click to edit) */}
+        <button
+          type="button"
+          onClick={() => {
+            setEditingTask(task);
+            setFormOpen(true);
+          }}
+          className="block w-full text-left"
+        >
+          <p
+            className={`text-[13px] font-semibold leading-snug ${
+              done
+                ? "text-slate-400 line-through"
+                : "text-slate-900 group-hover:text-indigo-700"
+            }`}
+          >
+            {task.title}
+          </p>
+        </button>
+
+        {/* Subtle tags */}
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {task.category ? (
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${TASK_CATEGORY_MAP[task.category].badgeClass}`}
+            >
+              {TASK_CATEGORY_MAP[task.category].label}
+            </span>
+          ) : null}
+          {task.priority === "urgente" || task.priority === "alta" ? (
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${pr.badgeClass}`}
+            >
+              {pr.label}
+            </span>
+          ) : null}
+          {task.routineId ? (
+            <span
+              title="Tarefa gerada por rotina recorrente"
+              className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500"
+            >
+              <Repeat className="h-2.5 w-2.5" />
+              Rotina
+            </span>
+          ) : null}
+        </div>
+
+        {/* Footer: Due date + Assignee + Quick advance / complete */}
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+          <div className="flex items-center gap-1.5">
+            {task.dueDate ? (
+              overdue ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                  <AlertTriangle className="h-3 w-3" />
+                  {formatDate(task.dueDate)}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                  <Calendar className="h-3 w-3 text-slate-400" />
+                  {formatDate(task.dueDate)}
+                </span>
+              )
+            ) : (
+              <span className="text-[11px] text-slate-400">Sem prazo</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {task.assigneeName ? (
+              <span
+                title={task.assigneeName}
+                className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-0.5 pl-1 pr-2 text-[11px] font-medium text-slate-700"
+              >
+                <span className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-bold text-white">
+                  {getInitials(task.assigneeName)}
+                </span>
+                {getFirstName(task.assigneeName)}
+              </span>
+            ) : (
+              <span className="text-[11px] text-slate-400">—</span>
+            )}
+
+            {nextStatus ? (
+              <button
+                type="button"
+                onClick={() => handleQuickStatus(task.id, nextStatus)}
+                title={`Mover para ${TASK_STATUS_MAP[nextStatus].label}`}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleQuickStatus(task.id, "a_fazer")}
+                title="Reabrir tarefa"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   function renderTaskRow(task: TaskRecord) {
     const st = TASK_STATUS_MAP[task.status];
@@ -459,137 +827,244 @@ export default function TarefasPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-5">
+      {/* Header + Display Mode Switcher */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             Tarefas e Operação
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Controle prático de entregas dos projetos e demandas internas da ValeMind.
+            Arraste cartões entre colunas ou filtre por pessoa e projeto em 1 clique.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingTask(null);
-            setFormOpen(true);
-          }}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-500"
-        >
-          <Plus className="h-4 w-4" />
-          Nova Tarefa
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Mode Switcher */}
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+            {(
+              [
+                { id: "kanban", label: "Kanban", icon: Kanban },
+                { id: "by_project", label: "Projetos", icon: Layers },
+                { id: "list", label: "Lista", icon: List },
+                { id: "rotinas", label: "Rotinas", icon: Repeat },
+              ] as const
+            ).map((m) => {
+              const Icon = m.icon;
+              const active = displayMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setDisplayMode(m.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openNewTaskModal("a_fazer")}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-500"
+          >
+            <Plus className="h-4 w-4" />
+            Nova Tarefa
+          </button>
+        </div>
       </div>
 
-      {/* View Tabs (PRD Seção 9) */}
-      <div className="flex flex-wrap gap-2">
-        {VIEW_TABS.map((tab) => {
-          const active = view === tab.value;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => setView(tab.value)}
-              className={`rounded-xl px-3.5 py-2 text-sm font-medium transition ${
-                active
-                  ? "bg-slate-900 text-white shadow-xs"
-                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* Quick Filters & Person Chips */}
+      {displayMode !== "rotinas" ? (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          {/* Row 1: Quick scopes + Person avatar chips */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: `Todas (${metrics.open} abertas)` },
+                  { id: "mine", label: "Minhas" },
+                  { id: "week", label: "Esta semana" },
+                  {
+                    id: "overdue",
+                    label: `Atrasadas (${metrics.overdue})`,
+                    danger: metrics.overdue > 0,
+                  },
+                ] as {
+                  id: QuickScope;
+                  label: string;
+                  danger?: boolean;
+                }[]
+              ).map((s) => {
+                const active = scope === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setScope(s.id)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      active
+                        ? s.danger
+                          ? "bg-rose-600 text-white"
+                          : "bg-indigo-600 text-white"
+                        : s.danger
+                          ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
 
-      {/* Filters */}
-      {view !== "rotinas" ? (
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs md:grid-cols-12">
-          <div className="relative md:col-span-3">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar tarefa, projeto ou cliente..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none"
-            />
+            {/* Person filter pills */}
+            {scope !== "mine" ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-[11px] font-medium text-slate-400">
+                  Pessoa:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAssigneeFilter("all")}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                    assigneeFilter === "all"
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  Todos
+                </button>
+                {users.map((u) => {
+                  const active = assigneeFilter === u.id;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() =>
+                        setAssigneeFilter(active ? "all" : u.id)
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-2.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-indigo-600 text-white"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span
+                        className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-indigo-100 text-indigo-700"
+                        }`}
+                      >
+                        {getInitials(u.name)}
+                      </span>
+                      {getFirstName(u.name)}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAssigneeFilter(
+                      assigneeFilter === "unassigned" ? "all" : "unassigned"
+                    )
+                  }
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                    assigneeFilter === "unassigned"
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                  }`}
+                >
+                  Sem resp.
+                </button>
+              </div>
+            ) : null}
           </div>
-          <div className="md:col-span-2">
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-            >
-              <option value="all">Categoria</option>
-              {TASK_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-2">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-            >
-              <option value="all">Status</option>
-              {TASK_STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-1">
-            <select
-              value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm"
-            >
-              <option value="all">Prio.</option>
-              {TASK_PRIORITIES.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-2">
-            <select
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-            >
-              <option value="all">Projeto</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-2">
-            <select
-              value={assigneeFilter}
-              onChange={(e) => setAssigneeFilter(e.target.value)}
-              disabled={view === "mine"}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="all">Responsável</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
+
+          {/* Row 2: Search + Project + Category + Priority */}
+          <div className="grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 md:grid-cols-12">
+            <div className="relative md:col-span-4">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar tarefa, projeto ou cliente..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <select
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">Todos os projetos</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">Categoria</option>
+                {TASK_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <select
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">Prioridade</option>
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center justify-end md:col-span-1">
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  title="Limpar filtros"
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Limpar
+                </button>
+              ) : (
+                <span className="text-xs font-medium text-slate-400">
+                  {visibleTasks.length} itens
+                </span>
+              )}
+            </div>
           </div>
         </div>
       ) : null}
 
-      {view === "rotinas" ? (
+      {/* Content area */}
+      {displayMode === "rotinas" ? (
         <div className="space-y-4">
           <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -864,35 +1339,176 @@ export default function TarefasPage() {
           </Modal>
         </div>
       ) : loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-          Carregando tarefas...
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {TASK_STATUSES.map((col) => (
+            <div
+              key={col.value}
+              className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-slate-100/70"
+            />
+          ))}
         </div>
       ) : error ? (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
           {error}
         </div>
-      ) : tasks.length === 0 ? (
+      ) : displayMode === "kanban" ? (
+        /* KANBAN BOARD */
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {TASK_STATUSES.map((col) => {
+            const colTasks = tasksByStatus[col.value] ?? [];
+            const colStyle = COLUMN_STYLES[col.value];
+            const isOver = dragOverCol === col.value;
+
+            return (
+              <div
+                key={col.value}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverCol !== col.value) setDragOverCol(col.value);
+                }}
+                onDragLeave={() => {
+                  if (dragOverCol === col.value) setDragOverCol(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const taskId =
+                    e.dataTransfer.getData("text/plain") || draggingId;
+                  setDragOverCol(null);
+                  setDraggingId(null);
+                  if (taskId) {
+                    const existing = tasks.find((t) => t.id === taskId);
+                    if (existing && existing.status !== col.value) {
+                      void handleQuickStatus(taskId, col.value);
+                    }
+                  }
+                }}
+                className={`flex flex-col rounded-2xl border border-slate-200/90 bg-slate-50/70 transition ${
+                  isOver ? `ring-2 ${colStyle.ring}` : ""
+                }`}
+              >
+                {/* Column header */}
+                <div
+                  className={`flex items-center justify-between rounded-t-2xl border-b px-3.5 py-2.5 ${colStyle.headerBg}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${col.dotClass}`}
+                    />
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                      {col.label}
+                    </h2>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold shadow-2xs ${colStyle.countBg}`}
+                    >
+                      {colTasks.length}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openNewTaskModal(col.value)}
+                    title={`Criar tarefa em ${col.label}`}
+                    className="rounded-lg p-1 text-slate-500 transition hover:bg-white hover:text-slate-900"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Cards container */}
+                <div className="flex max-h-[calc(100vh-300px)] min-h-[220px] flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
+                  {colTasks.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 px-3 py-8 text-center">
+                      <p className="text-xs font-medium text-slate-400">
+                        {isOver
+                          ? `Soltar em ${col.label}`
+                          : "Arraste um cartão para cá"}
+                      </p>
+                    </div>
+                  ) : (
+                    colTasks.map(renderKanbanCard)
+                  )}
+                </div>
+
+                {/* Inline quick add footer */}
+                <div className="border-t border-slate-200/70 p-2">
+                  {quickAddCol === col.value ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleInlineQuickAdd(col.value);
+                      }}
+                      className="space-y-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={quickAddTitle}
+                        onChange={(e) => setQuickAddTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setQuickAddCol(null);
+                            setQuickAddTitle("");
+                          }
+                        }}
+                        placeholder="Título da tarefa..."
+                        className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickAddCol(null);
+                            setQuickAddTitle("");
+                          }}
+                          className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-slate-200/60"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={quickAdding || !quickAddTitle.trim()}
+                          className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                        >
+                          {quickAdding ? "Criando..." : "Adicionar"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickAddCol(col.value);
+                        setQuickAddTitle("");
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:bg-white hover:text-slate-800"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Adicionar cartão
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : visibleTasks.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <CheckSquare className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-900">
             Nenhuma tarefa encontrada nesta visão
           </h3>
           <p className="mt-1 text-sm text-slate-500">
-            Cadastre tarefas internas ou vinculadas aos projetos para acompanhar a operação semanal.
+            Ajuste os filtros acima ou crie uma nova tarefa para a equipe.
           </p>
           <button
             type="button"
-            onClick={() => {
-              setEditingTask(null);
-              setFormOpen(true);
-            }}
+            onClick={() => openNewTaskModal("a_fazer")}
             className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
           >
             <Plus className="h-4 w-4" />
             Criar tarefa
           </button>
         </div>
-      ) : view === "by_project" ? (
+      ) : displayMode === "by_project" ? (
         <div className="space-y-5">
           {groupedByProject.map((group) => (
             <div
@@ -941,7 +1557,7 @@ export default function TarefasPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {tasks.map(renderTaskRow)}
+                {visibleTasks.map(renderTaskRow)}
               </tbody>
             </table>
           </div>
@@ -956,6 +1572,7 @@ export default function TarefasPage() {
         projects={projects}
         clients={clients}
         initialTask={editingTask}
+        defaultStatus={defaultModalStatus}
       />
     </div>
   );
