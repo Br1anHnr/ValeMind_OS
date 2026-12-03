@@ -562,7 +562,7 @@ export default function TarefasPage() {
           </div>
         </div>
 
-        {/* Title (click to edit) */}
+        {/* Title + clean 2-line description preview (click to edit) */}
         <button
           type="button"
           onClick={() => {
@@ -580,6 +580,11 @@ export default function TarefasPage() {
           >
             {task.title}
           </p>
+          {task.description ? (
+            <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+              {task.description}
+            </p>
+          ) : null}
         </button>
 
         {/* Subtle tags */}

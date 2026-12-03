@@ -86,51 +86,62 @@ export async function syncRecurringTaskRoutines(options?: {
     for (const routine of activeRoutines) {
       if (routine.frequency === "semanal") {
         const targetDow = routine.dayOfWeek ?? 1;
-        for (const monday of [thisMonday, nextMonday]) {
-          const occDate = getDateForWeekdayInWeek(monday, targetDow);
-          const occYmd = formatYmd(occDate);
-          const weekKey = formatYmd(monday);
-          // Só gera datas de hoje em diante ou da semana atual
-          rowsToInsert.push({
-            title: routine.title,
-            description: routine.description,
-            category: routine.category,
-            priority: routine.priority,
-            assigneeId: routine.assigneeId,
-            strategicGoalId: routine.strategicGoalId,
-            routineId: routine.id,
-            dueDate: occYmd,
-            status: "a_fazer",
-            occurrenceKey: `routine:${routine.id}:w:${weekKey}`,
-          });
-        }
+        // Gera apenas 1 ocorrência (a próxima da semana atual ou, se já passou, da semana seguinte)
+        const thisWeekDate = getDateForWeekdayInWeek(thisMonday, targetDow);
+        const thisWeekYmd = formatYmd(thisWeekDate);
+        const chosenMonday = thisWeekYmd >= todayYmd ? thisMonday : nextMonday;
+        const occDate = getDateForWeekdayInWeek(chosenMonday, targetDow);
+        const occYmd = formatYmd(occDate);
+        const weekKey = formatYmd(chosenMonday);
+        rowsToInsert.push({
+          title: routine.title,
+          description: routine.description,
+          category: routine.category,
+          priority: routine.priority,
+          assigneeId: routine.assigneeId,
+          strategicGoalId: routine.strategicGoalId,
+          routineId: routine.id,
+          dueDate: occYmd,
+          status: "a_fazer",
+          occurrenceKey: `routine:${routine.id}:w:${weekKey}`,
+        });
       } else {
-        // Mensal: gera para o mês atual e próximo mês
+        // Mensal: gera apenas 1 ocorrência (mês atual se ainda não passou; senão próximo mês)
         const dayOfMonth = Math.min(Math.max(1, routine.dayOfMonth ?? 1), 28);
-        for (const monthOffset of [0, 1]) {
-          const target = new Date(
-            now.getFullYear(),
-            now.getMonth() + monthOffset,
-            dayOfMonth,
-            12,
-            0,
-            0
-          );
-          const ym = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}`;
-          const occYmd = formatYmd(target);
-          rowsToInsert.push({
-            title: routine.title,
-            description: routine.description,
-            category: routine.category,
-            priority: routine.priority,
-            assigneeId: routine.assigneeId,
-            strategicGoalId: routine.strategicGoalId,
-            routineId: routine.id,
-            dueDate: occYmd,
-            status: "a_fazer",
-            occurrenceKey: `routine:${routine.id}:m:${ym}`,
-          });
-        }
+        const thisMonthTarget = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          dayOfMonth,
+          12,
+          0,
+          0
+        );
+        const thisMonthYmd = formatYmd(thisMonthTarget);
+        const target =
+          thisMonthYmd >= todayYmd
+            ? thisMonthTarget
+            : new Date(
+                now.getFullYear(),
+                now.getMonth() + 1,
+                dayOfMonth,
+                12,
+                0,
+                0
+              );
+        const ym = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}`;
+        const occYmd = formatYmd(target);
+        rowsToInsert.push({
+          title: routine.title,
+          description: routine.description,
+          category: routine.category,
+          priority: routine.priority,
+          assigneeId: routine.assigneeId,
+          strategicGoalId: routine.strategicGoalId,
+          routineId: routine.id,
+          dueDate: occYmd,
+          status: "a_fazer",
+          occurrenceKey: `routine:${routine.id}:m:${ym}`,
+        });
       }
     }
 
