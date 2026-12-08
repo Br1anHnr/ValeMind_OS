@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   clients,
   contacts,
+  financialEntries,
   projectParticipants,
   projects,
   projectStatusEnum,
@@ -96,18 +97,35 @@ export async function GET(request: Request) {
     .orderBy(desc(projects.updatedAt));
 
   const projectIds = rows.map((r) => r.id);
-  const participantRows =
+  const [participantRows, financeAggRows] =
     projectIds.length > 0
-      ? await db
-          .select({
-            projectId: projectParticipants.projectId,
-            userId: users.id,
-            userName: users.name,
-          })
-          .from(projectParticipants)
-          .innerJoin(users, eq(projectParticipants.userId, users.id))
-          .where(inArray(projectParticipants.projectId, projectIds))
-      : [];
+      ? await Promise.all([
+          db
+            .select({
+              projectId: projectParticipants.projectId,
+              userId: users.id,
+              userName: users.name,
+            })
+            .from(projectParticipants)
+            .innerJoin(users, eq(projectParticipants.userId, users.id))
+            .where(inArray(projectParticipants.projectId, projectIds)),
+          db
+            .select({
+              projectId: financialEntries.projectId,
+              receivedAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
+              receivableAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} not in ('pago', 'cancelado') then ${financialEntries.amount} else 0 end), 0)::text`,
+              paidCount: sql<number>`count(*) filter (where ${financialEntries.status} = 'pago')::int`,
+              totalCount: sql<number>`count(*) filter (where ${financialEntries.status} != 'cancelado')::int`,
+              pontualReceived: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
+              pontualTotal: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado' then ${financialEntries.amount} else 0 end), 0)::text`,
+              pontualPaidCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago')::int`,
+              pontualCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado')::int`,
+            })
+            .from(financialEntries)
+            .where(inArray(financialEntries.projectId, projectIds))
+            .groupBy(financialEntries.projectId),
+        ])
+      : [[], []];
 
   const partMap = new Map<string, { id: string; name: string }[]>();
   for (const p of participantRows) {
@@ -116,9 +134,37 @@ export async function GET(request: Request) {
     partMap.set(p.projectId, list);
   }
 
+  const finMap = new Map(
+    financeAggRows
+      .filter((f) => f.projectId)
+      .map((f) => [
+        f.projectId as string,
+        {
+          receivedAmount: Number(f.receivedAmount ?? 0),
+          receivableAmount: Number(f.receivableAmount ?? 0),
+          paidCount: f.paidCount ?? 0,
+          totalCount: f.totalCount ?? 0,
+          pontualReceived: Number(f.pontualReceived ?? 0),
+          pontualTotal: Number(f.pontualTotal ?? 0),
+          pontualPaidCount: f.pontualPaidCount ?? 0,
+          pontualCount: f.pontualCount ?? 0,
+        },
+      ])
+  );
+
   const enriched = rows.map((r) => ({
     ...r,
     participants: partMap.get(r.id) ?? [],
+    financialSummary: finMap.get(r.id) ?? {
+      receivedAmount: 0,
+      receivableAmount: 0,
+      paidCount: 0,
+      totalCount: 0,
+      pontualReceived: 0,
+      pontualTotal: 0,
+      pontualPaidCount: 0,
+      pontualCount: 0,
+    },
   }));
 
   return NextResponse.json({ projects: enriched });

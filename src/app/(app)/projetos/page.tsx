@@ -33,6 +33,16 @@ interface ProjectListItem extends ProjectFormData {
   clientName: string;
   ownerName: string | null;
   participants: { id: string; name: string }[];
+  financialSummary?: {
+    receivedAmount: number;
+    receivableAmount: number;
+    paidCount: number;
+    totalCount: number;
+    pontualReceived: number;
+    pontualTotal: number;
+    pontualPaidCount: number;
+    pontualCount: number;
+  };
 }
 
 export default function ProjetosPage() {
@@ -352,13 +362,62 @@ export default function ProjetosPage() {
                       </td>
                       <td className="px-4 py-3.5 align-top">
                         <div className="text-xs font-semibold text-slate-900">
-                          {formatCurrency(p.soldValue)}
+                          {Number(p.soldValue ?? 0) > 0
+                            ? `Setup: ${formatCurrency(p.soldValue)}`
+                            : "—"}
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {Number(p.monthlyFee ?? 0) > 0
-                            ? `${formatCurrency(p.monthlyFee)}/mês`
-                            : "Sem mensalidade"}
+                            ? `MRR: ${formatCurrency(p.monthlyFee)}/mês`
+                            : "Sem mensalidade ativa"}
                         </div>
+                        {p.financialSummary &&
+                        (p.financialSummary.pontualCount > 0 ||
+                          p.financialSummary.receivedAmount > 0) ? (
+                          <div className="mt-1.5 w-44">
+                            {(() => {
+                              const fs = p.financialSummary;
+                              const baseTotal =
+                                fs.pontualTotal > 0
+                                  ? fs.pontualTotal
+                                  : Math.max(
+                                      Number(p.soldValue ?? 0),
+                                      fs.receivedAmount + fs.receivableAmount
+                                    );
+                              const paidVal =
+                                fs.pontualCount > 0
+                                  ? fs.pontualReceived
+                                  : fs.receivedAmount;
+                              const pct =
+                                baseTotal > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.round((paidVal / baseTotal) * 100)
+                                    )
+                                  : 0;
+                              return (
+                                <>
+                                  <div className="flex items-center justify-between text-[10px]">
+                                    <span className="font-semibold text-emerald-700">
+                                      Pago: {formatCurrency(paidVal)}
+                                    </span>
+                                    <span className="text-slate-500">
+                                      {fs.pontualCount > 0
+                                        ? `${fs.pontualPaidCount}/${fs.pontualCount} parc.`
+                                        : `${pct}%`}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className="h-full rounded-full bg-emerald-500 transition-all"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </>
+                              );
+                            })()}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3.5 align-top">
                         <div className="text-xs font-medium text-slate-700">

@@ -208,6 +208,18 @@ export default function ProjetoDetalhePage() {
     if (res.ok) loadData();
   }
 
+  async function handleMarkEntryPaid(entryId: string) {
+    const res = await fetch(`/api/financial/${entryId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "pago",
+        paidAt: new Date().toISOString().slice(0, 10),
+      }),
+    });
+    if (res.ok) loadData();
+  }
+
   async function toggleRevealSecret(secretId: string) {
     if (revealedSecrets[secretId]) {
       setRevealedSecrets((prev) => {
@@ -357,6 +369,56 @@ export default function ProjetoDetalhePage() {
           >
             <Trash2 className="h-4 w-4" />
           </button>
+        </div>
+      </div>
+
+      {/* Visual Stage Stepper */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="mb-2.5 flex items-center justify-between text-xs">
+          <span className="font-semibold uppercase tracking-wider text-slate-500">
+            Etapa atual do projeto
+          </span>
+          <span className="text-slate-400">
+            Clique em uma etapa para atualizar
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {PROJECT_STATUSES.filter((s) => s.value !== "encerrado").map(
+            (step, idx, arr) => {
+              const currentIdx = arr.findIndex(
+                (x) => x.value === project.status
+              );
+              const isCurrent = step.value === project.status;
+              const isPast = currentIdx > idx;
+              return (
+                <button
+                  key={step.value}
+                  type="button"
+                  onClick={() => handleStatusChange(step.value)}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                    isCurrent
+                      ? "border-indigo-500 bg-indigo-50 text-indigo-800 shadow-2xs"
+                      : isPast
+                        ? "border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-50"
+                        : "border-slate-200 bg-slate-50/60 text-slate-500 hover:bg-slate-100"
+                  }`}
+                >
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      isCurrent
+                        ? "bg-indigo-600 text-white"
+                        : isPast
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    {isPast ? "✓" : idx + 1}
+                  </span>
+                  <span className="truncate">{step.label}</span>
+                </button>
+              );
+            }
+          )}
         </div>
       </div>
 
@@ -624,6 +686,86 @@ export default function ProjetoDetalhePage() {
                 Gerenciar no Financeiro
               </Link>
             </div>
+
+            {(() => {
+              const activeEntries = financialEntries.filter(
+                (fe) => fe.status !== "cancelado"
+              );
+              const pontualEntries = activeEntries.filter(
+                (fe) => fe.entryType === "pontual"
+              );
+              const scopeEntries =
+                pontualEntries.length > 0 ? pontualEntries : activeEntries;
+              const receivedSum = scopeEntries
+                .filter((fe) => fe.status === "pago")
+                .reduce((acc, fe) => acc + Number(fe.amount ?? 0), 0);
+              const receivableSum = scopeEntries
+                .filter((fe) => fe.status !== "pago")
+                .reduce((acc, fe) => acc + Number(fe.amount ?? 0), 0);
+              const baseTotal = Math.max(
+                Number(project.soldValue ?? 0),
+                receivedSum + receivableSum
+              );
+              const pct =
+                baseTotal > 0
+                  ? Math.min(100, Math.round((receivedSum / baseTotal) * 100))
+                  : 0;
+              const paidCount = scopeEntries.filter(
+                (fe) => fe.status === "pago"
+              ).length;
+
+              if (baseTotal <= 0 && activeEntries.length === 0) return null;
+
+              return (
+                <div className="mb-4 rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <p className="text-[10px] font-medium uppercase text-slate-500">
+                        Total setup
+                      </p>
+                      <p className="mt-0.5 font-bold text-slate-900">
+                        {formatCurrency(baseTotal)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-medium uppercase text-emerald-700">
+                        Recebido
+                      </p>
+                      <p className="mt-0.5 font-bold text-emerald-700">
+                        {formatCurrency(receivedSum)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-medium uppercase text-amber-700">
+                        A receber
+                      </p>
+                      <p className="mt-0.5 font-bold text-amber-700">
+                        {formatCurrency(receivableSum)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-2.5">
+                    <div className="mb-1 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-700">
+                        {pct}% recebido
+                      </span>
+                      {scopeEntries.length > 0 ? (
+                        <span className="text-slate-500">
+                          {paidCount} de {scopeEntries.length} parcela(s) paga(s)
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {financialEntries.length === 0 ? (
               <p className="text-sm text-slate-500">
                 Nenhum lançamento financeiro registrado para este projeto ainda.
@@ -632,6 +774,8 @@ export default function ProjetoDetalhePage() {
               <div className="divide-y divide-slate-100 text-xs">
                 {financialEntries.map((fe) => {
                   const fst = FINANCIAL_STATUS_MAP[fe.status];
+                  const canPay =
+                    fe.status !== "pago" && fe.status !== "cancelado";
                   return (
                     <div
                       key={fe.id}
@@ -655,6 +799,15 @@ export default function ProjetoDetalhePage() {
                         >
                           {fst.label}
                         </span>
+                        {canPay ? (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkEntryPaid(fe.id)}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                          >
+                            Dar baixa
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   );
